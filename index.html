@@ -367,7 +367,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V6</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V7</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -466,7 +466,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V6';
+PA.VERSION = 'V7';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -4414,6 +4414,8 @@ function modell(y, m, ersatz){
     }
   }
   const benutzt = new Set(tage.filter(x => x.d && x.d.bw).map(x => bwSchluessel(x.d.bw)));
+  // mehrere Bauwerke an einem Tag: alle gelten als im Kalender (02.12.2026)
+  for (const x of tage) if (x.d && x.d.teile) for (const t of x.d.teile) benutzt.add(bwSchluessel(t.bw));
   const offene = [];
   for (const [t, liste] of Object.entries(auto)) for (const e of liste) if (!benutzt.has(bwSchluessel(e.b))) offene.push({t:+t, b:e.b, h:e.h});
   offene.sort((p,q) => p.t - q.t);
