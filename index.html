@@ -386,7 +386,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V9</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V10</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -485,7 +485,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V9';
+PA.VERSION = 'V10';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -4198,13 +4198,13 @@ function geruest(){
   elListe.addEventListener('click', klickListe);
   gebaut = true; return true;
 }
-// Suche oben (02.12.2026): Sperrung, Steiger, Boot, Betra = Wort in der Bemerkung (Überschrift oder langer Text);
+// Suche oben (02.12.2026): Sperrung, Steiger, Boot, Betra = Wort in der Überschrift der Bemerkung (nicht im langen Text);
 // Nacht = alles mit lila Balken (Wort Nacht oder Schalter Nachtschicht). Nochmal antippen = alle.
 const SUCH_KNOEPFE = ['Sperrung', 'Steiger', 'Boot', 'Betra', 'Nacht'];
 let farbFilter = null;
 PA.farbFilter = f => { if (f !== undefined) { farbFilter = SUCH_KNOEPFE.includes(f) ? f : null; zeichne(); } return farbFilter; };
 PA.filterTreffer = (b, f) => f === 'Nacht' ? PA.balken(b).lila
-  : stichworte(String(b.bemT || '') + '\n' + String(b.bemL || '')).some(s => (WORT_ARTEN[f] || []).includes(s.art));
+  : stichworte(String(b.bemT || '')).some(s => (WORT_ARTEN[f] || []).includes(s.art));
 // Knopfleiste: Übersicht (ord bis 10) immer sichtbar, alles andere unter „Mehr“
 let mehrOffen = false;
 PA.mehrOffen = an => { mehrOffen = !!an; const m = elOben && elOben.querySelector('.pa-mehr'); if (m) m.classList.toggle('versteckt', !mehrOffen); const k = elOben && elOben.querySelector('[data-mehr]'); if (k) { k.classList.toggle('an', mehrOffen); k.setAttribute('aria-expanded', mehrOffen); } };
