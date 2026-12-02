@@ -372,10 +372,21 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 /* schmale Schirme: nur Balken ohne Text passen neben Rest (keine eigene Zeile) */
 @media (max-width:700px){.pa-zeile .pa-bem-nur{flex:1 1 40px}}
 
+/* Suche nach Farbe (02.12.2026) */
+.pa-ff{display:inline-flex;align-items:center;gap:8px}
+.pa-ff span{display:inline-block;width:8px;height:26px;border-radius:6px}
+.pa-ff .pa-ff-gelb{background:#FFEB3B;border:1px solid #b39b00}
+.pa-ff .pa-ff-lila{background:#7F77DD;border:1px solid #6159c4}
+.pa-ff.an{background:var(--d);border-color:var(--d);color:#fff}
+.pa-ffhinweis{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:8px 0;padding:8px 12px;border-radius:var(--r);background:#fff;font-size:17px;border:2px solid var(--d)}
+.pa-ffhinweis.pa-ffh-gelb{border-left:10px solid #FFEB3B}
+.pa-ffhinweis.pa-ffh-lila{border-left:10px solid #7F77DD}
+.pa-ffhinweis .zweit{height:44px;padding:0 16px}
+
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V8</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V9</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -474,7 +485,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V8';
+PA.VERSION = 'V9';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -3673,20 +3684,59 @@ X.fahrzeit = async (lat, lon) => {
   const s = d && d.code === 'Ok' && d.routes && d.routes[0] && d.routes[0].duration;
   return isFinite(s) && s != null ? s / 60 + 15 : null;
 };
-// ---- Stadt: Gemeinde Berlin, Neuenhagen, Fredersdorf, Petershagen ----
-X.stadtName = g => /^(Berlin|Neuenhagen( bei Berlin)?|Fredersdorf(-Vogelsdorf)?|Petershagen(\/Eggersdorf)?)$/.test(String(g || '').trim());
-X.istStadt = (antwort) => {
-  const a = (antwort && antwort.address) || {};
-  const namen = [antwort && antwort.name, a.city, a.town, a.village, a.municipality].filter(Boolean).map(x => String(x).trim());
-  const land = a['ISO3166-2-lvl4'] || '';
-  if (namen.includes('Berlin')) return !land || land === 'DE-BE' || a.state === 'Berlin';
-  if (!namen.some(X.stadtName)) return false;
-  return !a.county || /Märkisch-Oderland/.test(a.county);   // die anderen drei liegen alle in Märkisch-Oderland
+// ---- Stadt und laut (Regel vom 02.12.2026) ----
+// laut:  höchstens 100 m bis Autobahn, Bundesstraße oder große Landesstraße (Karte: motorway, trunk, primary oder Nummer A../B..).
+//        Nie bei Tunneln (Name mit „PT“ oder „Tunnel“).
+// Stadt: Die Gemeinde ist eine Stadt (Liste unten) UND das Bauwerk liegt im Ort (mindestens 5 Häuser in 200 m)
+//        UND nicht in einem Dorf, das zur Stadt gehört (nächster Ort auf der Karte ist ein Dorf). Berlin hat keine Dörfer.
+X.STAEDTE = ['Berlin',
+  'Brandenburg an der Havel', 'Cottbus', 'Frankfurt (Oder)', 'Potsdam',
+  'Bernau bei Berlin', 'Biesenthal', 'Eberswalde', 'Joachimsthal', 'Oderberg', 'Werneuchen',
+  'Golßen', 'Königs Wusterhausen', 'Lieberose', 'Lübben (Spreewald)', 'Luckau', 'Märkisch Buchholz', 'Mittenwalde', 'Teupitz',
+  'Bad Liebenwerda', 'Doberlug-Kirchhain', 'Elsterwerda', 'Falkenberg/Elster', 'Finsterwalde', 'Herzberg (Elster)', 'Mühlberg/Elbe', 'Schlieben', 'Schönewalde', 'Sonnewalde', 'Uebigau-Wahrenbrück',
+  'Falkensee', 'Friesack', 'Ketzin/Havel', 'Nauen', 'Premnitz', 'Rathenow', 'Rhinow',
+  'Altlandsberg', 'Bad Freienwalde (Oder)', 'Buckow (Märkische Schweiz)', 'Müncheberg', 'Seelow', 'Strausberg', 'Wriezen',
+  'Fürstenberg/Havel', 'Gransee', 'Hennigsdorf', 'Hohen Neuendorf', 'Kremmen', 'Liebenwalde', 'Oranienburg', 'Velten', 'Zehdenick',
+  'Calau', 'Großräschen', 'Lauchhammer', 'Lübbenau/Spreewald', 'Ortrand', 'Ruhland', 'Schwarzheide', 'Senftenberg', 'Vetschau/Spreewald',
+  'Beeskow', 'Eisenhüttenstadt', 'Erkner', 'Friedland', 'Fürstenwalde/Spree', 'Müllrose', 'Storkow (Mark)',
+  'Kyritz', 'Lindow (Mark)', 'Neuruppin', 'Neustadt (Dosse)', 'Rheinsberg', 'Wittstock/Dosse',
+  'Bad Belzig', 'Beelitz', 'Brück', 'Niemegk', 'Teltow', 'Treuenbrietzen', 'Werder (Havel)', 'Ziesar',
+  'Bad Wilsnack', 'Lenzen (Elbe)', 'Meyenburg', 'Perleberg', 'Pritzwalk', 'Putlitz', 'Wittenberge',
+  'Döbern', 'Drebkau', 'Forst (Lausitz)', 'Guben', 'Peitz', 'Spremberg', 'Welzow',
+  'Baruth/Mark', 'Dahme/Mark', 'Jüterbog', 'Luckenwalde', 'Ludwigsfelde', 'Trebbin', 'Zossen',
+  'Angermünde', 'Brüssow', 'Gartz (Oder)', 'Lychen', 'Prenzlau', 'Schwedt/Oder', 'Templin'];
+const nameKurz = n => String(n || '').replace(/^Stadt\s+/i, '').split(/[\/(]/)[0].trim().toLowerCase();
+const STAEDTE_KURZ = new Set(X.STAEDTE.map(nameKurz));
+X.istStadtName = n => !!String(n || '').trim() && STAEDTE_KURZ.has(nameKurz(n));
+X.istTunnel = name => /(^|[^A-Za-zÄÖÜäöüß])PT([^A-Za-zÄÖÜäöüß]|$)|tunnel/i.test(String(name || ''));
+X.DORF = /^(village|hamlet|isolated_dwelling|farm|allotments)$/;
+X.ORT = /^(city|town|suburb|quarter|neighbourhood|borough)$/;
+X.umgebungFrage = (lat, lon) => {
+  const p = (+lat).toFixed(6) + ',' + (+lon).toFixed(6);
+  return '[out:json][timeout:25];' +
+    '(way(around:100,' + p + ')[highway~"^(motorway|trunk|primary)$"];way(around:100,' + p + ')[highway][ref~"^[AB] ?[0-9]"];);out tags;' +
+    'way(around:200,' + p + ')[building];out count;' +
+    'node(around:2000,' + p + ')[place~"^(city|town|suburb|quarter|neighbourhood|borough|village|hamlet|isolated_dwelling|farm|allotments)$"];out;' +
+    'is_in(' + p + ')->.a;area.a[boundary=administrative][admin_level~"^(4|8)$"];out tags;';
 };
-X.gemeinde = async (lat, lon) => {
-  const d = await nominatim('/reverse?format=jsonv2&zoom=10&addressdetails=1&accept-language=de&lat=' + (+lat).toFixed(6) + '&lon=' + (+lon).toFixed(6));
-  return d && !d.error ? d : null;
+// Aus der Antwort der Karte: {stadt, laut, gemeinde, haeuser, naechster}
+X.bewerte = (antwort, lat, lon, name) => {
+  const el = (antwort && antwort.elements) || [];
+  const strasse = el.some(e => e.type === 'way' && e.tags && e.tags.highway && (/^(motorway|trunk|primary)$/.test(e.tags.highway) || /^[AB] ?[0-9]/.test(e.tags.ref || '')));
+  const z = el.find(e => e.type === 'count');
+  const haeuser = z && z.tags ? +(z.tags.ways != null ? z.tags.ways : z.tags.total) || 0 : 0;
+  const orte = el.filter(e => e.type === 'node' && e.tags && e.tags.place && isFinite(e.lat) && isFinite(e.lon))
+    .map(e => ({art: e.tags.place, name: e.tags.name || '', m: entfernung({lat, lon}, e)})).sort((a, b) => a.m - b.m);
+  const naechster = orte[0] || null;
+  const flaechen = el.filter(e => e.type === 'area' && e.tags);
+  const berlin = flaechen.some(e => e.tags.admin_level === '4' && e.tags.name === 'Berlin');
+  const gem = flaechen.find(e => e.tags.admin_level === '8');
+  const gemeinde = berlin ? 'Berlin' : (gem ? gem.tags.name || '' : '');
+  const imOrt = haeuser >= 5;
+  const dorf = !berlin && !!naechster && X.DORF.test(naechster.art);
+  return {stadt: X.istStadtName(gemeinde) && imOrt && !dorf, laut: strasse && !X.istTunnel(name), gemeinde, haeuser, naechster: naechster && naechster.name};
 };
+X.umgebung = async (lat, lon, name) => X.bewerte(await overpass(X.umgebungFrage(lat, lon)), +lat, +lon, name);
 
 // ---- Ablauf je Bauwerk ----
 const leer = v => v == null || v === '' || (typeof v === 'number' && !isFinite(v));
@@ -3715,12 +3765,10 @@ X.bearbeite = async (id, j, t0) => {
     }
     if (!leer(b.lat) && !leer(b.lon)) {
       if (leer(b.fz)) { const fz = await X.fahrzeit(b.lat, b.lon); if (fz != null && leer(b.fz) && frei('fz')) setze('fz', fz); }
-      if (!b.stadt && frei('stadt')) {
-        const g = await X.gemeinde(b.lat, b.lon);
-        if (g && X.istStadt(g) && !b.stadt && frei('stadt')) {
-          setze('stadt', true);
-          if (!b.laut && frei('laut')) setze('laut', true);   // laut bei Stadtbauwerken
-        }
+      if ((!b.stadt && frei('stadt')) || (!b.laut && frei('laut'))) {
+        const u = await X.umgebung(b.lat, b.lon, b.name);
+        if (u.stadt && !b.stadt && frei('stadt')) setze('stadt', true);
+        if (u.laut && !b.laut && frei('laut')) setze('laut', true);
       }
     }
   } catch(e){
@@ -3765,7 +3813,40 @@ PA.on('bw-neu', b => {
   merke(b, j, PA.jetzt());
   nimm(b.id, false);
 });
-PA.on('start', () => { Promise.resolve(PA.bereit).then(X.offeneVersuchen); });
+// ---- Einmal je Gerät: Stadt und laut im Plan 2027 nach der Regel vom 02.12.2026 neu setzen ----
+// Was nach dem 02.12.2026 schon geändert wurde (von Hand oder von einem anderen Gerät), bleibt.
+// Ohne Netz oder wenn die Karte nicht antwortet: beim nächsten Start weiter.
+const K_SL = 'korrStadtLaut1';   // Gerät: true = fertig, sonst {id: true} schon erledigt
+X.SL_STICHTAG = Date.UTC(2026, 11, 2, 9, 0);
+let slLaeuft = null;
+X.stadtLaut2027 = () => slLaeuft || (slLaeuft = (async () => {
+  let g = PA.geraet()[K_SL];
+  if (g === true) return;
+  g = Object.assign({}, g || {});
+  let n = 0;
+  try {
+    for (const b of PA.liste(2027)) {
+      if (g[b.id] || b.x) continue;
+      const t = b._t || {};
+      const frei = f => !(t[f] > X.SL_STICHTAG);
+      if (leer(b.lat) || leer(b.lon) || (!frei('stadt') && !frei('laut'))) { g[b.id] = true; continue; }
+      if (navigator.onLine === false) return;
+      let u;
+      try { u = await X.umgebung(b.lat, b.lon, b.name); } catch(e){ return; }
+      if (frei('stadt') && !!b.stadt !== u.stadt) { PA.setze(b, 'stadt', u.stadt, false); n++; }
+      if (frei('laut') && !!b.laut !== u.laut) { PA.setze(b, 'laut', u.laut, false); n++; }
+      g[b.id] = true;
+      PA.geraetSetze(K_SL, g);
+    }
+    g = true;
+  } finally {
+    PA.geraetSetze(K_SL, g);
+    if (n) PA.speichern('korrektur');
+    slLaeuft = null;
+  }
+})());
+PA.on('start', () => { Promise.resolve(PA.bereit).then(X.offeneVersuchen).then(() => X.fertig).then(X.stadtLaut2027); });
+window.addEventListener('online', () => { if (PA.geraet()[K_SL] !== true) X.stadtLaut2027(); });
 window.addEventListener('online', () => X.offeneVersuchen());
 })();
 </script>
@@ -3806,7 +3887,17 @@ function bemerkungen1(){
   PA.geraetSetze('korrBem1', true);
   if (n) PA.speichern('korrektur');
 }
-PA.korrekturen = () => { signalausleger10(); bemerkungen1(); };
+// 02.12.2026: Beim Einlesen wurde jede gelbe Excel-Zeile als Sonderprüfung übernommen (z. B. „Anfrage bei ALV“, „Nicht in Wartung“).
+// Gelb hieß in der Excel etwas anderes. Darum im Plan 2027 den Schalter Sonderprüfung aus, außer er wurde danach gesetzt.
+const SONDER_STICHTAG = Date.UTC(2026, 11, 2, 9, 0);
+function sonderAus1(){
+  if (PA.geraet().korrSonder1) return;
+  let n = 0;
+  for (const b of PA.liste(2027)) if (b.sonder && !((b._t || {}).sonder > SONDER_STICHTAG)) { PA.setze(b, 'sonder', false, false); n++; }
+  PA.geraetSetze('korrSonder1', true);
+  if (n) PA.speichern('korrektur');
+}
+PA.korrekturen = () => { signalausleger10(); bemerkungen1(); sonderAus1(); };
 PA.on('start', () => Promise.resolve(PA.bereit).then(PA.korrekturen));
 })();
 </script>
@@ -3959,23 +4050,47 @@ PA.termine = (b, jahr) => {
   return aus.sort((p, q) => p.iso < q.iso ? -1 : p.iso > q.iso ? 1 : 0);
 };
 // Farbbalken in der Bemerkung (02.12.2026, statt Farbe im Bauwerksnamen):
-// gelb bei Sonderprüfung oder Sperrung, Sperrpause, Steiger, Betra, Hebebühne; lila bei Nachtschicht oder Nacht.
-const GELB = new Set(['Straßensperrung', 'Vollsperrung', 'Sperrung', 'Sperrpause', 'Steiger', 'Betra', 'Hebebühne']);
+// gelb bei Sonderprüfung oder Sperrung, Sperrpause, Steiger, Betra, Hebebühne, Boot (Boot seit 02.12.2026); lila bei Nachtschicht oder Nacht.
+const GELB = new Set(['Straßensperrung', 'Vollsperrung', 'Sperrung', 'Sperrpause', 'Steiger', 'Betra', 'Hebebühne', 'Boot', 'Bootseinsatz']);
 const NACHT_WORT = /(?<![a-zäöüß])nacht(?!rag)/i;   // „Nacht“, „Nachtschicht“, „nachts“, nicht „Nachtrag“
 PA.balken = b => {
   if (!b) return {gelb: false, lila: false};
   const text = String(b.bemT || '') + '\n' + String(b.bemL || '');
   let ter = []; try { ter = PA.termine(b); } catch(e){ ter = []; }
-  return {
-    gelb: !!b.sonder || stichworte(text).some(s => GELB.has(s.art)) || ter.some(t => GELB.has(t.art) || (t.arten || []).some(a => GELB.has(a))),
-    lila: !!b.nacht || NACHT_WORT.test(text) || ter.some(t => t.nacht)
-  };
+  const gw = stichworte(text).filter(s => GELB.has(s.art)).map(s => s.a), lm = NACHT_WORT.exec(text);
+  const gText = gw.length > 0 || ter.some(t => GELB.has(t.art) || (t.arten || []).some(a => GELB.has(a)));
+  const lText = !!lm || ter.some(t => t.nacht);
+  const gelb = !!b.sonder || gText, lila = !!b.nacht || lText;
+  // Reihenfolge (02.12.2026): was zuerst dazukam, steht vorne. Schalter: Zeit des Schalters. Text: Zeit der letzten Änderung am Text.
+  // Kommen beide aus dem Text: wie im Text (was weiter vorne steht, zuerst). Sonst gelb zuerst.
+  const t = b._t || {}, tt = Math.max(+t.bemT || 0, +t.bemL || 0), INF = Infinity;
+  const zg = Math.min(b.sonder ? (+t.sonder || 0) : INF, gText ? tt : INF), zl = Math.min(b.nacht ? (+t.nacht || 0) : INF, lText ? tt : INF);
+  let lilaZuerst = false;
+  if (gelb && lila) {
+    if (zl < zg) lilaZuerst = true;
+    else if (zl === zg && gText && lText) lilaZuerst = (lm ? lm.index : INF) < (gw.length ? Math.min(...gw) : INF);
+  }
+  return {gelb, lila, reihe: (lilaZuerst ? ['lila', 'gelb'] : ['gelb', 'lila']).filter(f => f === 'gelb' ? gelb : lila)};
+};
+// Knöpfe Sperrung, Steiger, Boot, Betra auf der Bauwerksseite (02.12.2026): schreiben das Wort in die Überschrift der Bemerkung
+// (Teile mit „ · “ getrennt wie bei „Einfügen“) oder nehmen es wieder heraus. Der gelbe Balken kommt dann aus dem Text.
+const WORT_ARTEN = {Sperrung: ['Straßensperrung', 'Vollsperrung', 'Sperrung', 'Sperrpause'], Steiger: ['Steiger'], Boot: ['Boot', 'Bootseinsatz'], Betra: ['Betra']};
+const teileT = t => String(t || '').split('·').map(x => x.trim()).filter(Boolean);
+PA.bemWortAn = (b, w) => stichworte(String((b && b.bemT) || '')).some(s => (WORT_ARTEN[w] || []).includes(s.art));
+PA.bemWort = (b, w) => {
+  if (!WORT_ARTEN[w]) return false;
+  const teile = teileT(b.bemT);
+  if (!PA.bemWortAn(b, w)) { teile.push(w); PA.setze(b, 'bemT', teile.join(' · ')); return true; }
+  const nurWort = x => { const st = stichworte(x); return st.length === 1 && WORT_ARTEN[w].includes(st[0].art) && st[0].a === 0 && st[0].z === x.length; };
+  const rest = teile.filter(x => !nurWort(x));
+  if (rest.length === teile.length) { PA.toast('„' + w + '“ steht in einem längeren Text. Bitte in der Bemerkung ändern.'); return false; }
+  PA.setze(b, 'bemT', rest.join(' · ')); return true;
 };
 function balkenHtml(b){
   const f = PA.balken(b);
   if (!f.gelb && !f.lila) return '';
-  return '<span class="pa-balken" aria-hidden="true">' + (f.gelb ? '<span class="pa-bal-g" title="Sonderprüfung, Sperrung, Steiger, Betra oder Hebebühne"></span>' : '')
-    + (f.lila ? '<span class="pa-bal-l" title="Nachtschicht"></span>' : '') + '</span>';
+  const teil = {gelb: '<span class="pa-bal-g" title="Sonderprüfung, Sperrung, Steiger, Betra, Hebebühne oder Boot"></span>', lila: '<span class="pa-bal-l" title="Nachtschicht"></span>'};
+  return '<span class="pa-balken" aria-hidden="true">' + f.reihe.map(x => teil[x]).join('') + '</span>';
 }
 // Nächster Termin ab heute (oder ab abIso) im gewählten Jahr
 PA.naechster = (abIso, jahr) => {
@@ -4076,12 +4191,20 @@ function geruest(){
     const k = e.target.closest('button'); if (!k) return;
     if (k.dataset.jahr) { PA.setzeJahr(PA.jahr() + +k.dataset.jahr); return; }
     if (k.dataset.mehr != null) { PA.mehrOffen(!mehrOffen); return; }
+    if (k.dataset.ff) { PA.farbFilter(farbFilter === k.dataset.ff ? null : k.dataset.ff); return; }
     if (k.dataset.ok != null) { const o = sichtbareKnoepfe()[+k.dataset.ok]; PA.mehrOffen(false); if (o) o.klick(); }
   });
   elNaechste.addEventListener('click', () => { const n = PA.naechster(); if (n) PA.oeffneBauwerk(n.b); });
   elListe.addEventListener('click', klickListe);
   gebaut = true; return true;
 }
+// Suche oben (02.12.2026): Sperrung, Steiger, Boot, Betra = Wort in der Bemerkung (Überschrift oder langer Text);
+// Nacht = alles mit lila Balken (Wort Nacht oder Schalter Nachtschicht). Nochmal antippen = alle.
+const SUCH_KNOEPFE = ['Sperrung', 'Steiger', 'Boot', 'Betra', 'Nacht'];
+let farbFilter = null;
+PA.farbFilter = f => { if (f !== undefined) { farbFilter = SUCH_KNOEPFE.includes(f) ? f : null; zeichne(); } return farbFilter; };
+PA.filterTreffer = (b, f) => f === 'Nacht' ? PA.balken(b).lila
+  : stichworte(String(b.bemT || '') + '\n' + String(b.bemL || '')).some(s => (WORT_ARTEN[f] || []).includes(s.art));
 // Knopfleiste: Übersicht (ord bis 10) immer sichtbar, alles andere unter „Mehr“
 let mehrOffen = false;
 PA.mehrOffen = an => { mehrOffen = !!an; const m = elOben && elOben.querySelector('.pa-mehr'); if (m) m.classList.toggle('versteckt', !mehrOffen); const k = elOben && elOben.querySelector('[data-mehr]'); if (k) { k.classList.toggle('an', mehrOffen); k.setAttribute('aria-expanded', mehrOffen); } };
@@ -4097,7 +4220,8 @@ function zeichne(){
       const alle = sichtbareKnoepfe().map((o, i) => ({o, i}));
       const knopf = x => '<button type="button" class="zweit" data-ok="' + x.i + '">' + E(x.o.text) + '</button>';
       const vorn = alle.filter(x => (x.o.ord || 0) <= 10), mehr = alle.filter(x => (x.o.ord || 0) > 10);
-      return '<div class="pa-knoepfe">' + vorn.map(knopf).join('')
+      const ff = f => '<button type="button" class="zweit pa-ff' + (farbFilter === f ? ' an' : '') + '" data-ff="' + f + '" aria-pressed="' + (farbFilter === f) + '"><span class="pa-ff-' + (f === 'Nacht' ? 'lila' : 'gelb') + '"></span>' + f + '</button>';
+      return '<div class="pa-knoepfe">' + vorn.map(knopf).join('') + SUCH_KNOEPFE.map(ff).join('')
         + (mehr.length ? '<button type="button" class="zweit pa-mehrk' + (mehrOffen ? ' an' : '') + '" data-mehr="1" aria-expanded="' + mehrOffen + '">Mehr ▾</button>' : '') + '</div>'
         + (mehr.length ? '<div class="pa-mehr' + (mehrOffen ? '' : ' versteckt') + '">' + mehr.map(knopf).join('') + '</div>' : '');
     })();
@@ -4116,9 +4240,10 @@ function zeichneListe(){
   if (!gebaut) return;
   const j = PA.jahr(), q = elSuch.value, alle = PA.liste(j);
   if (!alle.length) { elListe.innerHTML = '<div class="leer pa-leer">Noch keine Bauwerke im Plan ' + j + '.</div>'; return; }
-  const l = alle.filter(b => PA.sucheTreffer(b, q));
-  if (!l.length) { elListe.innerHTML = '<div class="leer pa-leer">Nichts gefunden.</div>'; return; }
-  let h = '<div class="pa-kopf" aria-hidden="true"><span></span><span>Strecke</span><span>Km</span><span>Bauwerk</span><span>Art</span><span class="pa-r">Std</span><span class="pa-r">Abg</span><span class="pa-r">Rest</span><span>Bemerkung</span></div>';
+  const l = alle.filter(b => PA.sucheTreffer(b, q) && (!farbFilter || PA.filterTreffer(b, farbFilter)));
+  const hinweis = farbFilter ? '<div class="pa-ffhinweis pa-ffh-' + (farbFilter === 'Nacht' ? 'lila' : 'gelb') + '"><span>Nur ' + farbFilter + ': <b>' + l.length + '</b> Bauwerk' + (l.length === 1 ? '' : 'e') + '</span><button type="button" class="zweit" data-ffaus="1">Alle zeigen</button></div>' : '';
+  if (!l.length) { elListe.innerHTML = hinweis + '<div class="leer pa-leer">Nichts gefunden.</div>'; return; }
+  let h = hinweis + '<div class="pa-kopf" aria-hidden="true"><span></span><span>Strecke</span><span>Km</span><span>Bauwerk</span><span>Art</span><span class="pa-r">Std</span><span class="pa-r">Abg</span><span class="pa-r">Rest</span><span>Bemerkung</span></div>';
   let letzte = null;
   for (const b of l) {
     const st = PA.streckeText(b.strecke);
@@ -4139,6 +4264,7 @@ function zeichneListe(){
   elListe.innerHTML = h;
 }
 function klickListe(e){
+  if (e.target.closest('[data-ffaus]')) { PA.farbFilter(null); return; }
   const k = e.target.closest('[data-k]'); if (!k) return;
   const z = k.closest('.pa-zeile'); const b = z && PA.bw(z.dataset.id); if (!b) return;
   const was = k.dataset.k;
@@ -4259,6 +4385,7 @@ PA.oeffneBauwerk = b => {
     else if (a === 'teilen') PA.teilen(b);
     else if (a === 'gutachten') PA.gutachtenOeffnen(b);
     else if (['sonder', 'nacht', 'stadt', 'laut'].includes(a)) PA.setze(b, a, !b[a]);
+    else if (a === 'wort') PA.bemWort(b, k.dataset.w);
     else if (a === 'delta') neuerTab(DELTA);
     else if (a === 'loeschen') PA.frage('Bauwerk löschen', '„' + (b.name || 'Bauwerk') + '“ (Strecke ' + PA.streckeText(b.strecke) + ', km ' + PA.kmText(b.km) + ') wirklich löschen?', 'Löschen', 'Nein')
       .then(ja => { if (ja) { PA.loescheBw(b); blatt.zu(); PA.toast('Bauwerk gelöscht'); } });
@@ -4295,6 +4422,7 @@ function bwHtml(b){
     + (PA.gutachtenGeht && PA.gutachtenGeht() && PA.gutachtenOeffnen ? '<button type="button" data-a="gutachten">Gutachten</button>' : '')
     + '</div>'
     + '<div class="pa-bwknoepfe wahl pa-schalter">' + an('sonder', 'Sonderprüfung') + an('nacht', 'Nachtschicht') + an('stadt', 'Stadt') + an('laut', 'laut') + '</div>'
+    + '<div class="pa-bwknoepfe wahl pa-schalter pa-woerter">' + ['Sperrung', 'Steiger', 'Boot', 'Betra'].map(w => { const x = PA.bemWortAn(b, w); return '<button type="button" class="' + (x ? 'an' : '') + '" data-a="wort" data-w="' + w + '" aria-pressed="' + x + '">' + w + '</button>'; }).join('') + '</div>'
     + '<div class="pa-delta"><button type="button" class="zweit" data-a="delta">In Delta öffnen</button><div class="pa-leise">Später: Delta legt das Bauwerk hier fertig an.</div></div>'
     + '<div class="unten pa-bwunten"><button type="button" class="zweit pa-loeschen" data-a="loeschen">Bauwerk löschen</button><button type="button" class="gross" data-a="zurueck">Zurück</button></div>';
   return h;
