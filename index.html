@@ -386,7 +386,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V10</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V11</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -485,7 +485,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V10';
+PA.VERSION = 'V11';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -1978,10 +1978,10 @@ function zeilenAus(q, jahr){
       }
       if (v.length) b.v = v;
     }
-    // Farben aus dem eigenen Plan: Spalte A (Stand) und Spalte Bauwerk (gelb, lila)
+    // Farben aus dem eigenen Plan: Spalte A (Stand) und Spalte Bauwerk (lila)
+    // Gelb wird seit 02.12.2026 NICHT mehr als Sonderprüfung übernommen (gelb hieß in der Excel etwas anderes; den gelben Balken machen die Wörter in der Überschrift).
     if (q.farbe && q.planForm) {
       const fa = q.farbe(i, 0), fc = m.name != null ? q.farbe(i, m.name) : null;
-      if (fa === 'gelb' || fc === 'gelb') b.sonder = true;
       if (fa === 'lila' || fc === 'lila') b.nacht = true;
       const st = (fa === 'gruen' || fa === 'blau') ? fa : (fc === 'gruen' || fc === 'blau') ? fc : null;
       if (st) b.farbe = st === 'gruen' ? 'g' : 'b';
@@ -4072,6 +4072,20 @@ PA.balken = b => {
   }
   return {gelb, lila, reihe: (lilaZuerst ? ['lila', 'gelb'] : ['gelb', 'lila']).filter(f => f === 'gelb' ? gelb : lila)};
 };
+// Schalter Sonderprüfung (02.12.2026): an = Art „ISF“, die alte Art wird gemerkt (Feld artAlt).
+// aus = die alte Art kommt zurück, aber nur wenn dort noch ISF steht (sonst hat er die Art inzwischen selbst geändert).
+PA.sonderSchalten = b => {
+  const istIsf = () => String(b.art || '').trim().toUpperCase() === 'ISF';
+  if (!b.sonder) {
+    if (!istIsf()) PA.setze(b, 'artAlt', b.art || '', false);
+    PA.setze(b, 'art', 'ISF', false);
+    PA.setze(b, 'sonder', true);
+  } else {
+    PA.setze(b, 'sonder', false, false);
+    if (istIsf() && b.artAlt != null) PA.setze(b, 'art', b.artAlt, false);
+    PA.speichern('bw');
+  }
+};
 // Knöpfe Sperrung, Steiger, Boot, Betra auf der Bauwerksseite (02.12.2026): schreiben das Wort in die Überschrift der Bemerkung
 // (Teile mit „ · “ getrennt wie bei „Einfügen“) oder nehmen es wieder heraus. Der gelbe Balken kommt dann aus dem Text.
 const WORT_ARTEN = {Sperrung: ['Straßensperrung', 'Vollsperrung', 'Sperrung', 'Sperrpause'], Steiger: ['Steiger'], Boot: ['Boot', 'Bootseinsatz'], Betra: ['Betra']};
@@ -4384,7 +4398,8 @@ PA.oeffneBauwerk = b => {
     else if (a === 'kopieren') PA.kopiere(PA.kopierText(b), k);
     else if (a === 'teilen') PA.teilen(b);
     else if (a === 'gutachten') PA.gutachtenOeffnen(b);
-    else if (['sonder', 'nacht', 'stadt', 'laut'].includes(a)) PA.setze(b, a, !b[a]);
+    else if (a === 'sonder') PA.sonderSchalten(b);
+    else if (['nacht', 'stadt', 'laut'].includes(a)) PA.setze(b, a, !b[a]);
     else if (a === 'wort') PA.bemWort(b, k.dataset.w);
     else if (a === 'delta') neuerTab(DELTA);
     else if (a === 'loeschen') PA.frage('Bauwerk löschen', '„' + (b.name || 'Bauwerk') + '“ (Strecke ' + PA.streckeText(b.strecke) + ', km ' + PA.kmText(b.km) + ') wirklich löschen?', 'Löschen', 'Nein')
