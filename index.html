@@ -279,14 +279,11 @@ table.sap td button.sapk.kopiert{background:#ffe082;color:var(--text)}
 .pa-st{font-weight:600;color:var(--leise)}
 .pa-km{color:var(--bl)!important;text-decoration:underline;font-variant-numeric:tabular-nums;white-space:nowrap}
 .pa-name{font-weight:600!important;line-height:1.25;overflow-wrap:break-word;padding:4px 8px!important}
-.pa-sonder{background:#ffe866!important}
-.pa-nacht{background:#d9c8f5!important}
-.pa-sonder.pa-nacht{background:linear-gradient(90deg,#ffe866 50%,#d9c8f5 50%)!important}
 .pa-art{color:var(--leise);font-size:15px}
 .pa-abg{border:1.5px solid var(--gr)!important;background:#f4f8fd!important;font-weight:700;text-align:right!important;padding:0 8px!important}
 .pa-minus{color:#c00;font-weight:700}
 .pa-bem{font-size:14px!important;color:#33414f!important;line-height:1.25;border:1.5px dashed transparent!important;display:flex;align-items:center}
-.pa-bem span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}
+.pa-bem .pa-bem-t{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:break-word}
 .pa-bem-leer{border-color:#e3e8ee!important}
 /* schmale Schirme: Zeile bricht um, Reihenfolge bleibt */
 @media (max-width:700px){
@@ -341,9 +338,10 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 .pa-bwunten .zweit{height:56px}
 
 /* Bemerkung auf der Bauwerksseite */
-.pa-bwbem{display:block;width:100%;min-height:48px;text-align:left;border:1.5px solid var(--gr);border-radius:var(--r);background:#fff;color:var(--text);padding:10px 12px;font-size:16px;line-height:1.4}
-.pa-bwbem b{display:block}
-.pa-bwbem span{display:block;white-space:pre-wrap;word-break:break-word;margin-top:4px}
+.pa-bwbem{display:flex;align-items:center;width:100%;min-height:48px;text-align:left;border:1.5px solid var(--gr);border-radius:var(--r);background:#fff;color:var(--text);padding:10px 12px;font-size:16px;line-height:1.4}
+.pa-bwbem-t{display:block;flex:1;min-width:0}
+.pa-bwbem-t b{display:block}
+.pa-bwbem-t span{display:block;white-space:pre-wrap;word-break:break-word;margin-top:4px}
 .pa-bwbem.pa-ihleer{color:var(--bl)}
 
 /* Abrechnung löschen im Verlauf */
@@ -363,11 +361,21 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 .pa-mehr .zweit{height:48px;padding:0 16px}
 .pa-mehrk.an{background:var(--d);border-color:var(--d);color:#fff}
 @media (max-width:700px){.pa-zeile{padding-left:18px!important}.pa-zeile .pa-farbe{flex:0 0 26px;margin:-6px 0 -6px -18px}}
+/* Farbbalken am Anfang der Bemerkung (02.12.2026): gelb = Sonderprüfung, Sperrung, Steiger, Betra, Hebebühne; lila = Nachtschicht.
+   Der Bauwerksname bleibt ohne Farbe. */
+.pa-balken{display:flex;gap:3px;align-self:stretch;flex:0 0 auto;margin-right:8px}
+.pa-balken span{display:block;width:6px;box-sizing:border-box;border-radius:var(--r)}
+.pa-bal-g{background:#FFEB3B;border:1px solid #b39b00}
+.pa-bal-l{background:#7F77DD;border:1px solid #6159c4}
+.pa-bem .pa-bem-t{align-self:center}
+.pa-bwbem .pa-balken{margin:-4px 12px -4px -4px}
+/* schmale Schirme: nur Balken ohne Text passen neben Rest (keine eigene Zeile) */
+@media (max-width:700px){.pa-zeile .pa-bem-nur{flex:1 1 40px}}
 
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V7</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V8</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -466,7 +474,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V7';
+PA.VERSION = 'V8';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -2561,12 +2569,36 @@ function zuordnen(eintraege, jahr){
 }
 PA.einfuegenErkennen = text => erkennen(text);
 
-// Neue Bemerkung für einen Termin: Überschrift kurz anhängen, Einzelheiten in den langen Text
+// Zeile für den langen Text: die Originalzeile (mehrere Zeilen zu einer), davor nur, was zum Termin fehlt
+// („Nacht“, das Datum, das Stichwort), damit „Nächste“ und der Farbbalken den Termin aus dieser Zeile lesen.
+function bemZeile(x){
+  const tm = x.termin, jahr = PA.jahr();
+  let z = '';
+  for (const s of String(x.text || '').split('\n').map(s => s.trim()).filter(Boolean)) z = !z ? s : z + (/[,;:]$/.test(z) ? ' ' : ', ') + s;
+  const dz = datumeIn(z, jahr).find(d => d.iso === tm.iso);
+  const vor = [];
+  if (tm.nacht && !/nacht/i.test(z) && !(dz && dz.nacht)) vor.push('Nacht');
+  if (!dz) {
+    const [y, m, t] = tm.iso.split('-').map(Number), jz = y !== +jahr ? String(y) : '';
+    if (tm.nacht) { const d2 = new Date(y, m - 1, t + 1); vor.push(PA.pad(t) + '/' + PA.pad(d2.getDate()) + '.' + PA.pad(d2.getMonth() + 1) + '.' + (d2.getFullYear() !== +jahr ? d2.getFullYear() : '')); }
+    else vor.push(PA.pad(t) + '.' + PA.pad(m) + '.' + jz);
+  }
+  if (tm.art !== 'Nachtschicht' && !stichworte(z).some(s => s.art === tm.art)) vor.push(tm.art);
+  return vor.length ? vor.join(' ') + ': ' + z : z;
+}
+// Neue Bemerkung für einen Termin: in die Überschrift nur das Stichwort (z. B. „Betra“, „Nachtschicht“), wenn es dort noch fehlt;
+// Datum, Uhrzeit und alles andere in den langen Text. Nichts doppelt.
 function bemNeu(b, x){
   let t = txt(b.bemT), l = String(b.bemL || '');
   if (x.termin) {
-    if (!t.includes(x.termin.kurz)) t = t ? t + ' · ' + x.termin.kurz : x.termin.kurz;
-    if (!l.includes(x.text)) l = l ? l.replace(/\s+$/, '') + '\n' + x.text : x.text;
+    // Überschrift: bei Nacht „Nachtschicht“ (lila); dazu nur gelbe Stichworte (Betra, Sperrung, Steiger …). Alles andere (z. B. Boot) in den langen Text.
+    const art = x.termin.art, GELB = ['Straßensperrung', 'Vollsperrung', 'Sperrung', 'Sperrpause', 'Steiger', 'Betra', 'Hebebühne'];
+    const st = stichworte(t), dazu = [];
+    if (x.termin.nacht) { if (!st.some(s => s.nacht)) dazu.push('Nachtschicht'); if (art !== 'Nachtschicht' && GELB.includes(art) && !st.some(s => s.art === art)) dazu.push(art); }
+    else if (!st.some(s => s.art === art)) dazu.push(art);
+    for (const w of dazu) t = t ? t + ' · ' + w : w;
+    const z = bemZeile(x);
+    if (!l.includes(z) && !l.includes(String(x.text || '').trim())) l = l.trim() ? l.replace(/\s+$/, '') + '\n' + z : z;
   }
   return {bemT: t, bemL: l};
 }
@@ -3749,7 +3781,32 @@ function signalausleger10(){
   PA.geraetSetze('korrSa10', true);
   if (n) PA.speichern('korrektur');
 }
-PA.korrekturen = () => { signalausleger10(); };
+// 02.12.2026: lange Überschriften der Bemerkung im Plan 2027 kürzen, der Rest kommt in den langen Text.
+// Nur wenn der lange Text leer ist und die Überschrift genau einem dieser Texte entspricht.
+const ALV = 'Anfrage bei ALV zu Verschiebung in Wartungsplanung 2027 (eigentlich aktuell in 2029 enthalten)';
+const PRUEF60 = 'Prüf 60h; 1x Betra; 1x Hebebühne Straße; Betra mit Zweiwegefahrzeug';
+const WEMOTEC = 'Wemotec oder Boot mit Steiger';
+// Gibt [Überschrift, langer Text] oder null (bleibt so)
+PA.bemKorrektur = t => {
+  t = String(t == null ? '' : t).trim();
+  if (t === ALV) return ['Anfrage bei ALV', 'zu Verschiebung in Wartungsplanung 2027 (eigentlich aktuell in 2029 enthalten)'];
+  const m = /^Nicht in Wartung, (SAP 20\d\d)$/.exec(t); if (m) return ['Nicht in Wartung', m[1]];
+  if (t === PRUEF60) return ['Betra, Hebebühne', t];
+  if (t === WEMOTEC) return ['Wemotec oder Boot', t];
+  return null;
+};
+function bemerkungen1(){
+  if (PA.geraet().korrBem1) return;
+  let n = 0;
+  for (const b of PA.liste(2027)) {
+    if (String(b.bemL || '') !== '') continue;
+    const k = PA.bemKorrektur(b.bemT); if (!k) continue;
+    PA.setze(b, 'bemT', k[0], false); PA.setze(b, 'bemL', k[1], false); n++;
+  }
+  PA.geraetSetze('korrBem1', true);
+  if (n) PA.speichern('korrektur');
+}
+PA.korrekturen = () => { signalausleger10(); bemerkungen1(); };
 PA.on('start', () => Promise.resolve(PA.bereit).then(PA.korrekturen));
 })();
 </script>
@@ -3802,13 +3859,14 @@ PA.kopierText = b => {
   } else bez = name;
   return (ih ? 'IH-Nummer: ' + ih + '  ' : '') + tp + '  ' + bez;
 };
-PA.teilText = b => (b.name || '') + '\nStrecke ' + PA.streckeText(b.strecke) + ', km ' + PA.kmText(b.km) + '\n' + PA.mapsLink(b);
+// Teilen: oben dieselbe Zeile wie beim Kopieren (SAP-Ansicht), darunter der Navi-Link (02.12.2026)
+PA.teilText = b => PA.kopierText(b) + '\n' + PA.mapsLink(b);
 
 // Teilen (02.12.2026): erst „Nur Bauwerk“ oder „Mit Bemerkung“ (nur wenn es eine Bemerkung gibt),
 // am Laptop „Per Mail“ (normales Outlook über mailto) und „Andere App“ (z. B. Teams), am Tablet/Handy das Teilen des Geräts.
 // Den Navi-Link zusätzlich als Link mitgeben, weil manche Apps nur Links annehmen.
 PA.teilTextMit = (b, mitBem) => PA.teilText(b) + (mitBem && (b.bemT || b.bemL) ? '\n\nBemerkung: ' + (b.bemT || '') + (b.bemL ? '\n' + b.bemL : '') : '');
-PA.mailLink = (b, mitBem) => 'mailto:?subject=' + encodeURIComponent((b.name || 'Bauwerk') + ', Strecke ' + PA.streckeText(b.strecke) + ' km ' + PA.kmText(b.km))
+PA.mailLink = (b, mitBem) => 'mailto:?subject=' + encodeURIComponent(PA.kopierText(b))   // Betreff = SAP-Zeile wie beim Kopieren
   + '&body=' + encodeURIComponent(PA.teilTextMit(b, mitBem)).replace(/%0A/g, '%0D%0A');
 function geraetTeilen(b, mitBem){ try { navigator.share({title: b.name || 'Bauwerk', text: PA.teilTextMit(b, mitBem), url: PA.mapsLink(b)}).catch(() => {}); } catch(e){} }
 PA.teilen = b => {
@@ -3870,28 +3928,55 @@ function datumeIn(seg, jahr){
 PA.termine = (b, jahr) => {
   if (!b) return [];
   jahr = +jahr || jahrVon(b);
-  const kopfStich = stichworte(String(b.bemT || '')).filter(s => !s.nacht);
+  const kopfAlle = stichworte(String(b.bemT || '')), kopfStich = kopfAlle.filter(s => !s.nacht);
+  // Überschrift mit genau einem Stichwort und ohne Nacht (z. B. „Betra“): gilt auch für „Nacht 20/21.05.“ im langen Text
+  const kopfEins = !kopfAlle.some(s => s.nacht) && new Set(kopfStich.map(s => s.art)).size === 1 ? kopfStich[0].art : null;
   const aus = [], schon = new Set();
-  [['T', b.bemT], ['L', b.bemL]].forEach(([wo, text]) => {
-    for (const seg of String(text || '').split(/\n|;|\||\s·\s/)) {
-      const st = stichworte(seg);
-      for (const {d, a, z, nacht} of datumeIn(seg, jahr)) {
+  // Überschrift: Abschnitte an Zeile, „;“, „|“ und „ · “. Langer Text: nur an Zeilen (eine Zeile je Termin, auch Tabellenzeilen mit „ · “).
+  [['T', b.bemT, /\n|;|\||\s·\s/], ['L', b.bemL, /\n/]].forEach(([wo, text, trenner]) => {
+    for (const seg of String(text || '').split(trenner)) {
+      const st = stichworte(seg), dl = datumeIn(seg, jahr);
+      const abstand = (s, x) => s.z <= x.a ? x.a - s.z : s.a >= x.z ? s.a - x.z : 0;
+      // jedes Stichwort gehört zum nächsten Datum im Abschnitt
+      const zuDatum = s => { let best = 0; dl.forEach((x, i) => { if (abstand(s, x) < abstand(s, dl[best])) best = i; }); return dl[best]; };
+      for (const dx of dl) {
+        const {d, a, z, nacht} = dx;
         const abst = s => s.z <= a ? a - s.z : s.a >= z ? s.a - z : 0;
         const echt = st.filter(s => !s.nacht).sort((p, q) => abst(p) - abst(q));
         let art = echt.length ? echt[0].art : st.length || nacht ? 'Nachtschicht' : null;
         if (!art && wo === 'L' && kopfStich.length) art = kopfStich[0].art;
+        if (art === 'Nachtschicht' && !echt.length && wo === 'L' && kopfEins) art = kopfEins;
         if (!art) continue;
         const iso = PA.isoDatum(d), k = iso;   // ein Termin je Tag und Bauwerk (Überschrift zuerst)
         if (schon.has(k)) continue; schon.add(k);
-        // alle Stichworte des Abschnitts (ohne Nacht), in der Reihenfolge im Text, z. B. ['Sperrung', 'Steiger']
-        let arten = [...new Set(st.filter(s => !s.nacht).sort((p, q) => p.a - q.a).map(s => s.art))];
-        if (!arten.length && wo === 'L' && kopfStich.length) arten = [kopfStich[0].art];
+        // alle Stichworte des Abschnitts zu diesem Datum (ohne Nacht), in der Reihenfolge im Text, z. B. ['Sperrung', 'Steiger']
+        let arten = [...new Set(st.filter(s => !s.nacht && zuDatum(s) === dx).sort((p, q) => p.a - q.a).map(s => s.art))];
+        if (!arten.length && art !== 'Nachtschicht') arten = [art];
         aus.push({iso, art, arten, nacht: nacht || /nacht/i.test(seg), text: seg.trim()});
       }
     }
   });
   return aus.sort((p, q) => p.iso < q.iso ? -1 : p.iso > q.iso ? 1 : 0);
 };
+// Farbbalken in der Bemerkung (02.12.2026, statt Farbe im Bauwerksnamen):
+// gelb bei Sonderprüfung oder Sperrung, Sperrpause, Steiger, Betra, Hebebühne; lila bei Nachtschicht oder Nacht.
+const GELB = new Set(['Straßensperrung', 'Vollsperrung', 'Sperrung', 'Sperrpause', 'Steiger', 'Betra', 'Hebebühne']);
+const NACHT_WORT = /(?<![a-zäöüß])nacht(?!rag)/i;   // „Nacht“, „Nachtschicht“, „nachts“, nicht „Nachtrag“
+PA.balken = b => {
+  if (!b) return {gelb: false, lila: false};
+  const text = String(b.bemT || '') + '\n' + String(b.bemL || '');
+  let ter = []; try { ter = PA.termine(b); } catch(e){ ter = []; }
+  return {
+    gelb: !!b.sonder || stichworte(text).some(s => GELB.has(s.art)) || ter.some(t => GELB.has(t.art) || (t.arten || []).some(a => GELB.has(a))),
+    lila: !!b.nacht || NACHT_WORT.test(text) || ter.some(t => t.nacht)
+  };
+};
+function balkenHtml(b){
+  const f = PA.balken(b);
+  if (!f.gelb && !f.lila) return '';
+  return '<span class="pa-balken" aria-hidden="true">' + (f.gelb ? '<span class="pa-bal-g" title="Sonderprüfung, Sperrung, Steiger, Betra oder Hebebühne"></span>' : '')
+    + (f.lila ? '<span class="pa-bal-l" title="Nachtschicht"></span>' : '') + '</span>';
+}
 // Nächster Termin ab heute (oder ab abIso) im gewählten Jahr
 PA.naechster = (abIso, jahr) => {
   abIso = abIso || PA.heuteIso();
@@ -4027,7 +4112,6 @@ function zeichne(){
   if (offen) offen.neu();
 }
 PA.zeichneListe = zeichne;
-function nameKlasse(b){ return 'pa-name' + (b.sonder ? ' pa-sonder' : '') + (b.nacht ? ' pa-nacht' : ''); }
 function zeichneListe(){
   if (!gebaut) return;
   const j = PA.jahr(), q = elSuch.value, alle = PA.liste(j);
@@ -4044,12 +4128,12 @@ function zeichneListe(){
       + '<button type="button" class="pa-farbe pa-f-' + farbe + '" data-k="farbe" aria-label="Farbe ' + ({w: 'weiß', g: 'grün', b: 'blau'})[farbe] + '"></button>'
       + '<span class="pa-st">' + E(st) + '</span>'
       + '<button type="button" class="pa-km" data-k="km">' + E(PA.kmText(b.km)) + '</button>'
-      + '<button type="button" class="' + nameKlasse(b) + '" data-k="name">' + E(b.name || '(ohne Name)') + '</button>'
+      + '<button type="button" class="pa-name" data-k="name">' + E(b.name || '(ohne Name)') + '</button>'
       + '<span class="pa-art">' + E(b.art) + '</span>'
       + '<span class="pa-std pa-r"><i>Std </i>' + PA.stdText(b.std) + '</span>'
       + '<button type="button" class="pa-abg pa-r" data-k="abg"><i>Abg </i>' + PA.stdText(PA.abg(b)) + '</button>'
       + '<span class="pa-rest pa-r' + (rest < 0 ? ' pa-minus' : '') + '"><i>Rest </i>' + PA.stdText(rest) + '</span>'
-      + '<button type="button" class="pa-bem' + (b.bemT ? '' : ' pa-bem-leer') + '" data-k="bem"><span>' + E(b.bemT || (b.bemL ? '…' : '')) + '</span></button>'
+      + (bal => '<button type="button" class="pa-bem' + (b.bemT || bal ? '' : ' pa-bem-leer') + (bal && !b.bemT && !b.bemL ? ' pa-bem-nur' : '') + '" data-k="bem">' + bal + '<span class="pa-bem-t">' + E(b.bemT || (b.bemL ? '…' : '')) + '</span></button>')(balkenHtml(b))
       + '</div>';
   }
   elListe.innerHTML = h;
@@ -4188,7 +4272,7 @@ function bwHtml(b){
   const fz = b.fz != null && b.fz !== '' && isFinite(+b.fz) ? Math.round(+b.fz / 5) * 5 + ' Min.' : 'unbekannt';   // in 5-Minuten-Schritten wie in der Ausbleibe
   const an = (a, text) => '<button type="button" class="' + (b[a] ? 'an' : '') + '" data-a="' + a + '" aria-pressed="' + !!b[a] + '">' + text + '</button>';
   const rest = PA.rest(b);
-  let h = '<div class="pa-bwname ' + nameKlasse(b).replace('pa-name', '') + '">' + E(b.name || '(ohne Name)') + '</div>'
+  let h = '<div class="pa-bwname">' + E(b.name || '(ohne Name)') + '</div>'
     + '<div class="pa-daten">'
     + '<div class="pa-dz"><span>IH</span><button type="button" class="pa-ihk' + (b.ih ? '' : ' pa-ihleer') + '" data-a="ih">' + (b.ih ? E(b.ih) : 'Antippen zum Eintragen') + '</button></div>'
     + '<div class="pa-dz"><span>TP</span><b>' + E(b.tp || '') + '</b></div>'
@@ -4200,8 +4284,8 @@ function bwHtml(b){
     + '<div class="pa-dz"><span>laut</span><b>' + ja(b.laut) + '</b></div>'
     + '<div class="pa-dz"><span>Fahrzeit</span><b>' + fz + '</b></div>'
     + '</div>'
-    + '<div class="zeile"><div class="lab">Bemerkung</div><button type="button" class="pa-bwbem' + (b.bemT || b.bemL ? '' : ' pa-ihleer') + '" data-a="bem">'
-    + (b.bemT || b.bemL ? (b.bemT ? '<b>' + E(b.bemT) + '</b>' : '') + (b.bemL ? '<span>' + E(b.bemL) + '</span>' : '') : 'Antippen zum Eintragen') + '</button></div>'
+    + '<div class="zeile"><div class="lab">Bemerkung</div><button type="button" class="pa-bwbem' + (b.bemT || b.bemL ? '' : ' pa-ihleer') + '" data-a="bem">' + balkenHtml(b) + '<span class="pa-bwbem-t">'
+    + (b.bemT || b.bemL ? (b.bemT ? '<b>' + E(b.bemT) + '</b>' : '') + (b.bemL ? '<span>' + E(b.bemL) + '</span>' : '') : 'Antippen zum Eintragen') + '</span></button></div>'
     + '<div class="zeile"><div class="lab">Verlauf (wann abgerechnet)</div>'
     + (v.length ? '<div class="pa-verlauf">' + v.map(e => '<div class="pa-vz"><span>' + E(PA.verlaufText(e)) + '<small> ' + E(PA.datumDe(e.d).slice(6)) + '</small></span><button type="button" class="pa-vloeschen" data-a="vloeschen" data-id="' + E(e.id) + '">Löschen</button></div>').join('') + '</div>' : '<div class="pa-verlauf pa-leise">Noch nicht abgerechnet.</div>')
     + '</div>'
