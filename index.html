@@ -428,7 +428,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V13</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V14</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -529,7 +529,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V13';
+PA.VERSION = 'V14';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -4185,7 +4185,27 @@ function sonderAus1(){
   PA.geraetSetze('korrSonder1', true);
   if (n) PA.speichern('korrektur');
 }
-PA.korrekturen = () => { signalausleger10(); bemerkungen1(); sonderAus1(); };
+// 02.12.2026 (V14): fehlendes Netz und fehlenden Netzbezirk aus der Bauwerksliste eintragen (über TP, sonst Strecke und Km).
+// Das Netz hängt am Ort, deshalb darf hier auch Strecke und Km genügen. Was schon drinsteht, bleibt.
+function netzAusListe1(){
+  if (PA.geraet().korrNetz1 || !PA.bauwerksliste) return;
+  let n = 0;
+  const l = PA.bauwerksliste();
+  for (const j of Object.keys(PA.daten().plaene || {})) for (const b of PA.liste(+j)) {
+    // Tippfehler im TP der EÜ Hönower Straße (Excel: BMBF, richtig laut SAP-Liste: BMDF = Bf Mahlsdorf), nur wenn Strecke und Km passen
+    if (!b.x && String(b.tp || '').trim().toUpperCase() === 'BMBF---BR0000200' && PA.streckeText(b.strecke) === '6006' && PA.kmGleich(b.km, 12.45)) { PA.setze(b, 'tp', 'BMDF---BR0000200', false); n++; }
+    if (b.x || (b.netz && b.netzBz)) continue;
+    const t = String(b.tp || '').trim().toUpperCase();
+    let x = t ? l.find(y => y.tp === t) : null;
+    if (!x) { const k = PA.kmZahl(b.km), tr = l.filter(y => y.strecke === PA.streckeText(b.strecke) && y.km != null && Math.abs(y.km - k) < 0.0005); if (tr.length === 1) x = tr[0]; }
+    if (!x) continue;
+    if (!b.netz && x.netz) { PA.setze(b, 'netz', x.netz, false); n++; }
+    if (!b.netzBz && x.netzBz) { PA.setze(b, 'netzBz', x.netzBz, false); n++; }
+  }
+  PA.geraetSetze('korrNetz1', true);
+  if (n) PA.speichern('korrektur');
+}
+PA.korrekturen = () => { signalausleger10(); bemerkungen1(); sonderAus1(); netzAusListe1(); };
 PA.on('start', () => Promise.resolve(PA.bereit).then(PA.korrekturen));
 })();
 </script>
