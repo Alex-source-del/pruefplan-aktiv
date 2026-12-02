@@ -367,7 +367,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V4</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V5</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -466,7 +466,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V4';
+PA.VERSION = 'V5';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -690,10 +690,63 @@ PA.kopiere = (text, knopf) => {
   try { if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(fertig, notweg); else notweg(); } catch(e){ notweg(); }
 };
 // Datei zum Speichern anbieten
-PA.speichereDatei = (bytes, name, typ) => {
+PA.herunterladen = (bytes, name, typ) => {
   const blob = bytes instanceof Blob ? bytes : new Blob([bytes], {type: typ || 'application/octet-stream'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+};
+// Listen-Ordner (02.12.2026): Formulare, SAP-Liste und Excel landen in einem fest gewählten Ordner (z. B. „Listen Aktiv“ auf dem Desktop).
+// Einmal wählen, danach ohne Frage. Geht das Gerät nicht mit Ordnern um, wird wie bisher heruntergeladen.
+let listenWarten = null, listenGriff = null;   // Griff auch im Speicher halten (spart das Nachlesen)
+async function listenRecht(h){
+  try { if (await h.queryPermission({mode: 'readwrite'}) === 'granted') return true; } catch(e){}
+  return false;
+}
+function listenFenster(h){
+  // Fenster mit Knopf: der Klick erlaubt dem Browser, nach dem Ordner bzw. dem Zugriff zu fragen
+  return new Promise(ok => {
+    const f = PA.fenster('Ordner für Listen', '<p style="font-size:16px">' + (h
+        ? 'Darf die App wieder in den Ordner „' + PA.esc(h.name) + '“ speichern?'
+        : 'Wohin sollen Formulare, SAP-Liste und Excel? Einmal einen Ordner wählen, zum Beispiel „Listen Aktiv“ auf dem Desktop. Danach landen alle Listen dort.') + '</p>'
+      + '<div class="unten"><button type="button" class="zweit pa-lo-nein">Herunterladen</button><button type="button" class="gross pa-lo-ja">' + (h ? 'Zugriff erlauben' : 'Ordner wählen') + '</button></div>'
+      + (h ? '<button type="button" class="zweit pa-lo-anders" style="width:100%;margin-top:10px">Anderen Ordner wählen</button>' : ''), {zu: () => ok(null)});
+    const waehlen = async () => {
+      try {
+        const n = await window.showDirectoryPicker({id: 'listen', mode: 'readwrite', startIn: 'desktop'});
+        await PA.idbSchreiben('listenOrdner', n); f.parentNode.remove(); ok(n);
+      } catch(e){ if (!(e && e.name === 'AbortError')) PA.toast('Dieser Ordner geht nicht. Bitte einen eigenen Ordner wählen, z. B. „Listen Aktiv“.'); }
+    };
+    f.querySelector('.pa-lo-nein').onclick = () => { f.parentNode.remove(); ok(null); };
+    f.querySelector('.pa-lo-ja').onclick = async () => {
+      if (!h) return waehlen();
+      try { if (await h.requestPermission({mode: 'readwrite'}) === 'granted') { f.parentNode.remove(); ok(h); return; } } catch(e){}
+      waehlen();
+    };
+    const an = f.querySelector('.pa-lo-anders'); if (an) an.onclick = waehlen;
+  });
+}
+PA.listenOrdner = async () => {
+  if (!PA.kann.ordner || window.__paNurDownload) return null;   // __paNurDownload nur für die Prüfstände
+  if (listenWarten) return listenWarten;
+  listenWarten = (async () => {
+    const h = listenGriff || await PA.idbLesen('listenOrdner');
+    if (h && await listenRecht(h)) return (listenGriff = h);
+    return (listenGriff = await listenFenster(h));
+  })();
+  try { return await listenWarten; } finally { setTimeout(() => { listenWarten = null; }, 0); }
+};
+PA.speichereDatei = async (bytes, name, typ) => {
+  const h = await PA.listenOrdner();
+  if (h) {
+    try {
+      const d = await h.getFileHandle(name, {create: true}), w = await d.createWritable();
+      await w.write(bytes instanceof Blob ? bytes : new Blob([bytes], {type: typ || 'application/octet-stream'})); await w.close();
+      PA.toast('Gespeichert in „' + h.name + '“: ' + name);
+      return 'ordner';
+    } catch(e){ listenGriff = null; await PA.idbSchreiben('listenOrdner', null); PA.toast('Ordner ging nicht, Datei wird heruntergeladen'); }
+  }
+  PA.herunterladen(bytes, name, typ);
+  return 'download';
 };
 // Datei(en) wählen. Gibt Promise<File[]>.
 PA.waehleDateien = (accept, mehrere) => new Promise(ok => {
@@ -3751,6 +3804,29 @@ PA.kopierText = b => {
 };
 PA.teilText = b => (b.name || '') + '\nStrecke ' + PA.streckeText(b.strecke) + ', km ' + PA.kmText(b.km) + '\n' + PA.mapsLink(b);
 
+// Teilen (02.12.2026): erst „Nur Bauwerk“ oder „Mit Bemerkung“ (nur wenn es eine Bemerkung gibt),
+// am Laptop „Per Mail“ (normales Outlook über mailto) und „Andere App“ (z. B. Teams), am Tablet/Handy das Teilen des Geräts.
+// Den Navi-Link zusätzlich als Link mitgeben, weil manche Apps nur Links annehmen.
+PA.teilTextMit = (b, mitBem) => PA.teilText(b) + (mitBem && (b.bemT || b.bemL) ? '\n\nBemerkung: ' + (b.bemT || '') + (b.bemL ? '\n' + b.bemL : '') : '');
+PA.mailLink = (b, mitBem) => 'mailto:?subject=' + encodeURIComponent((b.name || 'Bauwerk') + ', Strecke ' + PA.streckeText(b.strecke) + ' km ' + PA.kmText(b.km))
+  + '&body=' + encodeURIComponent(PA.teilTextMit(b, mitBem)).replace(/%0A/g, '%0D%0A');
+function geraetTeilen(b, mitBem){ try { navigator.share({title: b.name || 'Bauwerk', text: PA.teilTextMit(b, mitBem), url: PA.mapsLink(b)}).catch(() => {}); } catch(e){} }
+PA.teilen = b => {
+  const hatBem = !!(b.bemT || b.bemL), mobil = PA.kann.tablet && PA.kann.teilen;
+  if (!hatBem && mobil) { geraetTeilen(b, false); return null; }
+  let mitBem = false;
+  const f = PA.fenster('Teilen', '<div class="bwkarte"><div><b>' + E(b.name) + '</b><br><small>Strecke ' + E(PA.streckeText(b.strecke)) + ' · km ' + E(PA.kmText(b.km)) + '</small></div></div>'
+    + (hatBem ? '<div class="zeile"><span class="lab">Was teilen?</span><div class="wahl"><button type="button" class="an" data-tb="0">Nur Bauwerk</button><button type="button" data-tb="1">Mit Bemerkung</button></div></div>' : '')
+    + '<div class="unten" style="flex-direction:column">'
+    + (mobil ? '<button type="button" class="gross pa-tl-app" style="flex:none;height:56px">Teilen</button>'
+             : '<button type="button" class="gross pa-tl-mail" style="flex:none;height:56px">Per Mail</button>' + (PA.kann.teilen ? '<button type="button" class="zweit pa-tl-app" style="flex:none;height:52px">Andere App (z. B. Teams)</button>' : ''))
+    + '</div>');
+  f.querySelectorAll('[data-tb]').forEach(k => k.onclick = () => { mitBem = k.dataset.tb === '1'; f.querySelectorAll('[data-tb]').forEach(x => x.classList.toggle('an', x === k)); });
+  const ml = f.querySelector('.pa-tl-mail'); if (ml) ml.onclick = () => { f.zu(); location.href = PA.mailLink(b, mitBem); };
+  const ap = f.querySelector('.pa-tl-app'); if (ap) ap.onclick = () => { f.zu(); geraetTeilen(b, mitBem); };
+  return f;
+};
+
 // ---------- Termine aus Bemerkungen (Punkt 23) ----------
 // Reihenfolge = Vorrang (längere Wörter zuerst). Nacht zählt nur als Zusatz, außer es gibt sonst kein Stichwort.
 const STICH = [
@@ -4096,7 +4172,7 @@ PA.oeffneBauwerk = b => {
         .then(ja => { if (ja) { PA.loescheTag(b, e.id); PA.toast('Abrechnung gelöscht'); } });
     }
     else if (a === 'kopieren') PA.kopiere(PA.kopierText(b), k);
-    else if (a === 'teilen') { try { navigator.share({title: b.name || 'Bauwerk', text: PA.teilText(b)}).catch(() => {}); } catch(err){} }
+    else if (a === 'teilen') PA.teilen(b);
     else if (a === 'gutachten') PA.gutachtenOeffnen(b);
     else if (['sonder', 'nacht', 'stadt', 'laut'].includes(a)) PA.setze(b, a, !b[a]);
     else if (a === 'delta') neuerTab(DELTA);
@@ -4131,7 +4207,7 @@ function bwHtml(b){
     + '</div>'
     + '<div class="pa-bwknoepfe wahl">'
     + '<button type="button" data-a="kopieren">Kopieren</button>'
-    + (PA.kann && PA.kann.teilen ? '<button type="button" data-a="teilen">Teilen</button>' : '')
+    + '<button type="button" data-a="teilen">Teilen</button>'
     + (PA.gutachtenGeht && PA.gutachtenGeht() && PA.gutachtenOeffnen ? '<button type="button" data-a="gutachten">Gutachten</button>' : '')
     + '</div>'
     + '<div class="pa-bwknoepfe wahl pa-schalter">' + an('sonder', 'Sonderprüfung') + an('nacht', 'Nachtschicht') + an('stadt', 'Stadt') + an('laut', 'laut') + '</div>'
@@ -4282,10 +4358,15 @@ function fzVon(bw){ if (!bw) return null; const p = planEintrag(bw); const v = p
 function fahrtAusPlan(d){ const f = fzVon(d && d.bw); if (f == null) return; d.hin = f; d.rueck = f;
   const a = document.getElementById('zhin'), b = document.getElementById('zrueck'); if (a) a.value = f; if (b) b.value = f; }
 // Tag aus dem Prüfplan: Anfang aus dem Verlauf (sonst 6:00), Ende aus den Abg-Stunden je Mann plus 30 Minuten Pause
-function tagAusPlan(e, k, a){
+// Mehrere Bauwerke an einem Tag (02.12.2026): Ende aus der Summe aller Stunden des Tages; je Mann mindestens 8 Std.
+// Fahrzeit und Bauwerk vom ersten (meisten Stunden); teile = alle Bauwerke des Tages (für Zulagen und SAP-Liste)
+function tagAusPlan(e, k, a, alle){
+  const teile = (alle && alle.length) ? alle : [e];
+  const summe = teile.reduce((s, x) => s + (+x.h || 0), 0);
   const ab = e.ab || STD_AB, n = (k ? 1 : 0) + (a ? 1 : 0) || 1;
-  const an = e.h > 0 ? zuZeit(zuMin(ab) + Math.round(e.h / n * 60) + 30) : STD_AN;
+  const an = summe > 0 ? zuZeit(zuMin(ab) + Math.round(Math.max(summe / n, 8) * 60) + 30) : STD_AN;
   const d = {typ:'bruecke', bw:bwKopie(e.b), k, a, ab, an, dusche:null, zwang:null, quelle:'plan'};
+  if (teile.length > 1) d.teile = teile.map(x => ({bw: bwKopie(x.b), h: +x.h || 0}));
   const f = fzVon(e.b); if (f != null){ d.hin = f; d.rueck = f; }
   return d;
 }
@@ -4320,7 +4401,7 @@ function modell(y, m, ersatz){
     let d = null;
     const urlaub = {k: hatUrlaub('K', y, m, t), a: hatUrlaub('A', y, m, t)};
     if (r){ if (r.typ !== 'frei') d = Object.assign({}, r, {quelle:'hand'}); }
-    else if (a.length && !(urlaub.k && urlaub.a)) d = tagAusPlan(a[0], !urlaub.k, !urlaub.a);
+    else if (a.length && !(urlaub.k && urlaub.a)) d = tagAusPlan(a[0], !urlaub.k, !urlaub.a, a);
     tage.push({t, datum, wt:datum.getDay(), d, auto:a, urlaub, pruefen: !r && !!d && a.length > 1});
   }
   const dusch = duschTage(y, m, tage);
@@ -4328,7 +4409,7 @@ function modell(y, m, ersatz){
     if (x.d && x.d.typ === 'bruecke' && (x.d.k || x.d.a)){
       x.duscheAuto = dusch.has(x.t);                      // Dusche: dreimal die Woche, mit Schmutz und Waschgeld
       x.dusche = (x.d.dusche == null) ? x.duscheAuto : !!x.d.dusche;
-      x.zulAuto = zulAuto(x.dusche, x.d.bw);              // Rotation
+      x.zulAuto = zulAuto(x.dusche, x.d.bw, x.d.teile);              // Rotation
       x.zul = zulGesamt(x.zulAuto, zulEigen(x.d));        // dazu, was am Tag über „Auswahl“ geändert wurde
     }
   }
@@ -4341,12 +4422,14 @@ function modell(y, m, ersatz){
 
 // Rotation: Körperzwang 60 jeden Brückentag; am Duschtag Schmutz 60 (Waschgeld kommt über die Dusche);
 // Stadtbauwerk: Schmutz 60 jeden Tag, ohne Dusche dazu Atemschutz 60; lautes Bauwerk: Lärm 120
-function zulAuto(dusche, bw){
+function zulAuto(dusche, bw, teile){
   const z = {'819':60};
-  const stadt = istStadt(bw);
+  // mehrere Bauwerke am Tag: Stadt und laut gelten, wenn eines davon Stadt bzw. laut ist
+  const alle = (teile && teile.length) ? teile.map(t => t.bw) : [bw];
+  const stadt = alle.some(istStadt), laut = alle.some(istLaut);
   if (dusche || stadt) z['826'] = 60;
   if (stadt && !dusche) z['843'] = 60;
-  if (istLaut(bw)) z['842'] = 120;
+  if (laut) z['842'] = 120;
   return z;
 }
 // was am Tag von Hand geändert wurde: Kennziffer -> Minuten, 0 heißt raus
@@ -4432,6 +4515,18 @@ function sapZeilen(md){
     const koepfe = (x.d.k ? 1 : 0) + (x.d.a ? 1 : 0);
     const gesamt = jeKopf * koepfe;
     const fahr = fahrtVon(x.d);
+    const teile = x.d.teile;
+    if (teile && teile.length > 1){
+      // je Bauwerk eine Zeile mit seiner IH-Nummer; Arbeitszeit nach den abgerechneten Stunden geteilt, Fahrzeit nur beim ersten
+      const arbeit = gesamt - fahr, sh = teile.reduce((s, t) => s + t.h, 0) || 1;
+      let rest = arbeit;
+      teile.forEach((t, i) => {
+        const a = i === teile.length - 1 ? rest : Math.round(arbeit * t.h / sh); rest -= a;
+        const f = i === 0 ? fahr : 0;
+        out.push({datum:datumText(md.y, md.m, x.t), ih:t.bw.ih || '', gesamt: a + f, arbeit: a, fahr: f});
+      });
+      continue;
+    }
     out.push({datum:datumText(md.y, md.m, x.t), ih:x.d.bw ? x.d.bw.ih : '', gesamt, arbeit: gesamt - fahr, fahr});
   }
   return out;
@@ -4539,7 +4634,9 @@ function sapExcel(zeilen, y, m){
   XLSX.utils.book_append_sheet(wb, ws, 'SAP ' + MONATE[m-1] + ' ' + String(y).slice(-2));
   return new Uint8Array(XLSX.write(wb, {type:'array', bookType:'xlsx'}));
 }
-function speichereDatei(bytes, name, typ){
+// Speichern über PRÜFPLAN AKTIV (Listen-Ordner, sonst Download)
+function speichereDatei(bytes, name, typ){ return PA.speichereDatei(bytes, name, typ); }
+function speichereDateiAlt(bytes, name, typ){
   const blob = new Blob([bytes], {type:typ});
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -4560,7 +4657,7 @@ async function erstellen(){
     ergebnis = {key:mk(Y,M), fehler:'Fehler beim Erstellen: ' + e.message};
   }
   zeichne();
-  if (ergebnis.dateien) ergebnis.dateien.forEach((f, i) => setTimeout(() => speichereDatei(f.bytes, f.name, f.typ), i * 700));
+  if (ergebnis.dateien){ for (const f of ergebnis.dateien){ await speichereDatei(f.bytes, f.name, f.typ); await new Promise(r => setTimeout(r, 300)); } }
 }
 function fehlendeBauwerke(md){
   const ohne = md.tage.filter(x => x.d && x.d.typ === 'bruecke' && !x.d.bw);
