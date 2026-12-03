@@ -452,7 +452,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V32</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V33</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -555,7 +555,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V32';
+PA.VERSION = 'V33';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -4123,7 +4123,7 @@ PA.gutachtenOeffnen = async b => {
 // ---- von km / bis km aus dem Gutachten (03.12.2026) ----
 // Kapitel 1 des Gutachtens, „Daten zum Technischen Platz“: „Strecken-Kilometer 92,14 - 92,16“. Neueste passende Gutachten zuerst (höchstens 4).
 PA.gutachtenKmAusText = t => {
-  const m = /Strecken-?\s*Kilometer\s*:?\s*(\d{1,3}[,.]\d{1,3})\s*(?:-|–|bis)\s*(\d{1,3}[,.]\d{1,3})/i.exec(String(t || '').replace(/\s+/g, ' '));
+  const m = /Strecken[-‐‑]?\s*Kilometer\s*:?\s*(\d{1,3}[,.]\d{1,3})\s*(?:[-‐‑‒–—−]|bis)\s*(\d{1,3}[,.]\d{1,3})/i.exec(String(t || '').replace(/\s+/g, ' '));
   if (!m) return null;
   const f = x => parseFloat(x.replace(',', '.')).toFixed(3).replace('.', ',');
   return {von: f(m[1]), bis: f(m[2])};
@@ -4132,11 +4132,24 @@ function pdfjs(){
   if (!window.pdfjsLib) for (const id of ['pdfjsWorkerSrc', 'pdfjsSrc']) { const q = document.getElementById(id); if (q) { const sc = document.createElement('script'); sc.textContent = q.textContent; document.head.appendChild(sc); } }
   return window.pdfjsLib;
 }
+// Text nach Zeilen, wie er auf der Seite steht (oben nach unten, links nach rechts). Im PDF steht der Wert manchmal vor der Bezeichnung
+// („92,14 - 92,16“ vor „Strecken-Kilometer“), auf der Seite aber rechts daneben in derselben Zeile.
+PA.pdfZeilen = items => {
+  const zeilen = [];
+  for (const i of items) {
+    if (!i.str || !i.str.trim()) continue;
+    const x = i.transform[4], y = i.transform[5];
+    let z = zeilen.find(q => Math.abs(q.y - y) <= 3);
+    if (!z) zeilen.push(z = {y, t: []});
+    z.t.push({x, s: i.str});
+  }
+  return zeilen.sort((a, b) => b.y - a.y).map(z => z.t.sort((a, b) => a.x - b.x).map(q => q.s).join(' ')).join('\n');
+};
 async function pdfText(file, seiten){
   const lib = pdfjs(); if (!lib) return '';
   const doc = await lib.getDocument({data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false}).promise;
   let t = '';
-  for (let n = 1; n <= Math.min(seiten, doc.numPages); n++) t += ' ' + (await (await doc.getPage(n)).getTextContent()).items.map(i => i.str).join(' ');
+  for (let n = 1; n <= Math.min(seiten, doc.numPages); n++) t += '\n' + PA.pdfZeilen((await (await doc.getPage(n)).getTextContent()).items);
   return t;
 }
 // fragen=true (nach Knopfdruck): darf nach Zugriff fragen und den Ordner durchsuchen
