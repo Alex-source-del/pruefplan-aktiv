@@ -449,7 +449,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V17</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V18</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -551,7 +551,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V17';
+PA.VERSION = 'V18';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -3544,6 +3544,32 @@ PA.excelSpeichern = jahr => {
   catch (e) { console.error(e); PA.toast('Excel ging nicht'); }
 };
 
+// ---------- Export XLSX (03.12.2026): schlanke Liste zum Weitergeben ----------
+// Vier Spalten: SAP-Bezeichnung mit TP (wie die SAP-Zeile beim Kopieren, ohne IH-Nummer), Netz/Bezirk, Art, Bemerkung.
+// Alle Bauwerke des Jahres (ohne gelöschte), Reihenfolge wie in der Liste. Der große Plan („Als Excel speichern“) bleibt.
+const EXPORT_KOEPFE = ['SAP-Bezeichnung', 'Netz/Bezirk', 'Art', 'Bemerkung'];
+PA.exportSapText = b => { const t = PA.kopierText(b); return t.replace(/^IH-Nummer: \S*\s+/, ''); };
+PA.exportNetz = b => [b.netz, b.netzBz].map(x => String(x == null ? '' : x).trim()).filter(Boolean).join(' / ');
+PA.exportXlsx = jahr => {
+  jahr = +(jahr || PA.jahr());
+  const zelle = {font: A9(0), fill: 'FFFFFF', rand: 'thin', h: 'left', v: 'top', wrap: true};
+  const zeilen = [{hoehe: 20, zellen: EXPORT_KOEPFE.map((t, i) => ({s: i, w: t, stil: ST.kopf1}))}];
+  for (const b of PA.liste(jahr)) {
+    const bem = (b.bemT || '') + (b.bemL ? ((b.bemT ? '\n' : '') + b.bemL) : '');
+    zeilen.push({zellen: [PA.exportSapText(b), PA.exportNetz(b), b.art || '', bem].map((w, i) => ({s: i, w, stil: zelle}))});
+  }
+  return PA.xlsxBauen({blaetter: [{name: 'Export', aktiv: true, fixiert: {zeilen: 1},
+    spalten: [{min: 1, breite: 62}, {min: 2, breite: 14}, {min: 3, breite: 8}, {min: 4, breite: 80}],
+    zeilen, links: [], filter: {ref: 'A1:D' + zeilen.length}}]});
+};
+PA.exportDateiname = jahr => 'Export_' + (+(jahr || PA.jahr())) + '.xlsx';
+PA.exportSpeichern = jahr => {
+  jahr = +(jahr || PA.jahr());
+  if (!PA.liste(jahr).length) { PA.toast('Im Plan ' + jahr + ' ist kein Bauwerk'); return; }
+  try { PA.speichereDatei(PA.exportXlsx(jahr), PA.exportDateiname(jahr), MIME_XLSX); PA.toast('Export gespeichert'); }
+  catch (e) { console.error(e); PA.toast('Export ging nicht'); }
+};
+
 // ---------- A4: Alpha-Liste ----------
 // Bedeutungen der Spalten. Erkennung über den Kopf-Text (klein, ohne Satzzeichen).
 const BED = [
@@ -3834,6 +3860,7 @@ PA.alphaStart = async () => {
 // ---------- Knöpfe oben ----------
 (PA.obenKnoepfe = PA.obenKnoepfe || []).push(
   {ord: 30, text: 'Als Excel speichern', klick: () => { PA.excelSpeichern(); }},
+  {ord: 35, text: 'Export XLSX', wenn: () => !PA.kann.tablet, klick: () => { PA.exportSpeichern(); }},   // nur am Laptop (03.12.2026)
   {ord: 40, text: 'Alpha-Liste', klick: () => { PA.alphaStart(); }}
 );
 })();
