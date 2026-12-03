@@ -446,10 +446,13 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 .pa-frist-ohne span{font-weight:700}
 .pa-frist-ohne .zweit{min-height:44px;padding:0 14px}
 
+/* Lesezeichen „Sipla füllen“ einrichten (03.12.2026) */
+.pa-sp-link{background:none;border:0;padding:6px 2px;color:var(--bl);text-decoration:underline;font-size:inherit;cursor:pointer;min-height:44px}
+
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V18</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V19</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -551,7 +554,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V18';
+PA.VERSION = 'V19';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -5272,6 +5275,7 @@ const NETZ = {
   '163Q': {name: 'Berlin (163Q)', unternehmen: 'DB Fahrwegdienste GmbH - BSS Region Berlin (V.I-FW-O-B-BLN), Köpenicker Straße 30-31, 10179 Berlin',
            ueberwachung: 'PBVI • Planung Bauüberwachung Vermessung für Infrastruktur GmbH, Wolfener Straße 32-34, 12681 Berlin'}
 };
+PA.SIPLA_FEST = FEST;   // für workflow.js (E-Mail Adresse)
 const netzVon = b => { const n = String(b.netz || '').toUpperCase(); return NETZ[Object.keys(NETZ).find(k => n.includes(k))] || null; };
 
 // ---------- Muster je Gerät (aus zwei alten Siplas) ----------
@@ -5538,7 +5542,9 @@ function seiteHtml(b){
     + (d.hinweis ? '<div class="pa-sp-meld pa-sp-hinw">Hinweis zum Lageplan: ' + E(d.hinweis) + '</div>' : '')
     + '<h3>Gerät</h3>' + '<div class="pa-sp-wahl pa-sp-geraet' + (d.geraet ? '' : ' pa-sp-rot') + '">' + Object.keys(PA.SIPLA_GERAETE).map(k => '<button type="button" class="zweit' + (d.geraet === k ? ' an' : '') + '" data-geraet="' + k + '" aria-pressed="' + (d.geraet === k) + '">' + E(PA.SIPLA_GERAETE[k].name) + '</button>').join('') + '</div>'
     + '<div class="pa-leise">Zu Fuß kommt dazu, sobald es ein Muster gibt.</div>'
-    + '<div class="pa-sp-knoepfe"><button type="button" class="zweit" data-a="anfrage">Daten kopieren</button><button type="button" class="zweit" data-a="einfuegen">Daten einfügen</button></div>'
+    + '<div class="pa-sp-knoepfe"><button type="button" class="zweit" data-a="anfrage">Daten kopieren</button><button type="button" class="zweit" data-a="einfuegen">Daten einfügen</button>'
+      + (PA.workflowKopieren ? '<button type="button" class="zweit" data-a="workflow">Für Workflow kopieren</button>' : '') + '</div>'
+    + (PA.workflowEinrichten ? '<div class="pa-leise">Im SiPla Workflow mit dem Lesezeichen „Sipla füllen“ eintragen. <button type="button" class="pa-sp-link" data-a="lesezeichen">Lesezeichen einrichten</button></div>' : '')
     + '<h3>Kopf</h3>' + fest('Zuständiges AIM Netz', d.netz, 'netz') + fest('Maßnahmencluster', FEST.cluster) + feld('shareplan') + feld('sap', {lab: 'SAP-Auftragsnummer (aus der IH)', zahl: true})
     + '<h3>1.1 Ausführendes Unternehmen</h3>' + fest('Firma und Anschrift', FEST.firma) + fest('E-Mail Adresse', FEST.mail, 'mailFest') + feld('projekt')
     + '<h3>1.2 Art der Arbeiten</h3>' + feld('beschreibung', {lang: true})
@@ -5619,6 +5625,8 @@ PA.siplaOeffnen = b => {
     const a = k.dataset.a;
     if (a === 'anfrage') PA.kopiere(PA.siplaAnfrage(b), k);
     else if (a === 'einfuegen') einfuegenFenster(b);
+    else if (a === 'workflow') PA.workflowKopieren(b, k);
+    else if (a === 'lesezeichen') PA.workflowEinrichten();
     else if (a === 'fertig') speichere(b, {fertig: !PA.siplaDaten(b).fertig});
     else if (a === 'zu') blatt.zu();
   });
@@ -5645,6 +5653,194 @@ function einfuegenFenster(b){
   });
 }
 PA.on('geaendert', () => { if (offen) offen.neu(); });
+})();
+</script>
+<!-- workflow.js -->
+<script>// ===== PRÜFPLAN AKTIV: Sipla per Lesezeichen im SiPla Workflow ausfüllen (03.12.2026) =====
+// Auf der Sipla-Seite legt „Für Workflow kopieren“ die Angaben in die Zwischenablage (Kennzeile + JSON).
+// Das Lesezeichen „Sipla füllen“ läuft im Browser auf der Workflow-Seite (Neuer Abschnitt 1, V10), liest die Zwischenablage
+// und trägt nur die normalen Felder ein. Nicht: Tabellen (SAP-Nummer, Dauer, Arbeitsbreite, Maschinen, Firmen),
+// Sicherungsunternehmen und -überwachung (nur über „T“ wählbar), Ansprechpartner (füllt der Workflow selbst), Anlagen.
+// Es füllt nur leere Felder und drückt nie „Absenden“. Keine Anmeldedaten, nichts geht ins Netz.
+(function(){
+'use strict';
+const PA = window.PA;
+const E = PA.esc;
+const KENNUNG = 'PA-SIPLA-WORKFLOW 1';
+PA.WORKFLOW_KENNUNG = KENNUNG;
+
+// ---------- Angaben für den Workflow ----------
+PA.workflowDaten = b => {
+  const d = PA.siplaDaten(b), s = v => String(v == null ? '' : v).trim();
+  const bahnhof = d.lage === 'Bahnhof';
+  return {
+    bauwerk: s(b.name), netz: s(d.netz), shareplan: s(d.shareplan) === 'CS-' ? '' : s(d.shareplan),
+    mail: s(PA.SIPLA_FEST && PA.SIPLA_FEST.mail), projekt: s(d.projekt), beschreibung: s(d.beschreibung),
+    lage: s(d.lage), ort: bahnhof ? s(d.betriebsstelle) : s(d.vzg), gleis: s(d.gleis), vonKm: s(d.vonKm), bisKm: s(d.bisKm),
+    beschaeftigte: s(d.beschaeftigte), weg: s(d.weg), weitere: s(d.weitere),
+    absperr: s(d.absperr), absperrText: s(d.absperrText), beteiligt: s(d.beteiligt)
+  };
+};
+PA.workflowText = b => KENNUNG + '\n' + JSON.stringify(PA.workflowDaten(b));
+PA.workflowKopieren = (b, knopf) => {
+  const text = PA.workflowText(b);
+  const fertig = () => { document.querySelectorAll('button.kopiert').forEach(x => x.classList.remove('kopiert')); if (knopf) knopf.classList.add('kopiert');
+    PA.toast('Für den Workflow kopiert. Jetzt im Workflow „Sipla füllen“ antippen.'); };
+  const notweg = () => {
+    const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch(e){} ta.remove();
+    if (ok) fertig(); else PA.toast('Kopieren ging nicht');
+  };
+  try { if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(fertig, notweg); else notweg(); } catch(e){ notweg(); }
+};
+
+// ---------- Das Lesezeichen ----------
+// Läuft NICHT in der App, sondern auf der Workflow-Seite. Darf deshalb nichts von außen benutzen (alles steht in der Funktion).
+function siplaFuellen(){
+  var KENNUNG = 'PA-SIPLA-WORKFLOW 1';
+  var gefuellt = [], gelassen = [], fehlt = [];
+  function suche(w){
+    try { if (w.document.querySelector('[name="F_36_Value"]')) return w.document; } catch (e) {}
+    try { for (var i = 0; i < w.frames.length; i++) { var r = suche(w.frames[i]); if (r) return r; } } catch (e) {}
+    return null;
+  }
+  var doc = suche(window.top) || suche(window);
+  if (!doc) { alert('Sipla füllen: Kein Sipla-Formular gefunden.\nBitte im Workflow zuerst „Neuer Abschnitt 1“ (V10) öffnen.'); return; }
+  var norm = function (t) { return String(t || '').replace(/\*/g, '').replace(/\s+/g, '').toLowerCase(); };
+  var sichtbar = function (el) { return !!(el && el.getClientRects().length); };
+  var markiere = function (el) { if (!el) return; el.style.outline = '3px solid #2e7d32'; el.style.backgroundColor = '#e8f5e9'; };
+  var feuer = function (el) { ['input', 'change', 'blur'].forEach(function (t) { el.dispatchEvent(new Event(t, {bubbles: true})); }); };
+  var feld = function (n) { return doc.getElementById('V_' + n) || doc.querySelector('[name="F_' + n + '_Text"]'); };
+  // Feld über die angezeigte Beschriftung (der Workflow setzt sie erst nach der Auswahl Freie Strecke / Bahnhof)
+  var perText = function (texte) {
+    var soll = texte.map(norm), z = doc.querySelectorAll('td, span, label, div');
+    for (var i = 0; i < z.length; i++) {
+      if (z[i].children.length > 2 || soll.indexOf(norm(z[i].textContent)) < 0 || !sichtbar(z[i])) continue;
+      var tr = z[i].closest('tr'); if (!tr) continue;
+      var el = Array.prototype.filter.call(tr.querySelectorAll('input[type=text], input:not([type]), textarea'), sichtbar)[0];
+      if (el) return el;
+    }
+    return null;
+  };
+  var text = function (el, wert, name) {
+    wert = String(wert || '').trim(); if (!wert) return;
+    if (!el || !sichtbar(el)) { fehlt.push(name); return; }
+    var alt = String(el.value || '').trim();
+    if (alt && alt !== wert) { gelassen.push(name); return; }
+    if (alt !== wert) { el.value = wert; feuer(el); }
+    markiere(el); gefuellt.push(name);
+  };
+  var auswahl = function (el, wert, name) {
+    wert = String(wert || '').trim(); if (!wert) return;
+    if (!el) { fehlt.push(name); return; }
+    var o = Array.prototype.filter.call(el.options, function (x) { return norm(x.text) === norm(wert) || x.value === wert; })[0];
+    if (!o) { fehlt.push(name); return; }
+    if (el.value && el.value !== o.value) { gelassen.push(name); return; }
+    if (el.value !== o.value) { el.value = o.value; feuer(el); }
+    markiere(el); gefuellt.push(name);
+  };
+  // Beschriftung eines Knopfs: umschließendes <label>, <label for>, sonst der Text direkt danach
+  var knopfText = function (r) {
+    var l = r.closest('label') || (r.id && doc.querySelector('label[for="' + r.id + '"]'));
+    if (l) return norm(l.textContent);
+    for (var n = r.nextSibling, i = 0; n && i < 3; n = n.nextSibling, i++) { var t = norm(n.textContent); if (t) return t; }
+    return '';
+  };
+  // immer: der Workflow wählt hier selbst schon etwas vor (1.9 „nicht zutreffend“), das darf überschrieben werden
+  var rund = function (n, wahl, name, immer) {
+    var alle = doc.querySelectorAll('input[type=radio][name="F_' + n + '_Value"]');
+    var r = Array.prototype.filter.call(alle, function (x) { return knopfText(x) === norm(wahl); })[0];
+    if (!r) { fehlt.push(name); return; }
+    var an = Array.prototype.filter.call(alle, function (x) { return x.checked; })[0];
+    if (an && an !== r && !immer) { gelassen.push(name); return; }
+    if (!r.checked) { if (r.disabled) { fehlt.push(name); return; } r.click(); }
+    markiere(r.closest('label') || r); gefuellt.push(name);
+  };
+  var haken = function (c, name) {
+    if (!c) { fehlt.push(name); return; }
+    if (!c.checked) { if (c.disabled) { fehlt.push(name); return; } c.click(); }
+    markiere(c.closest('label') || c); gefuellt.push(name);
+  };
+  var hakenNr = function (n, name) { haken(doc.querySelector('input[type=checkbox][name="F_' + n + '_Value"][value="1"]'), name); };
+  var hakenText = function (t, name) {
+    var c = Array.prototype.filter.call(doc.querySelectorAll('input[type=checkbox]'), function (x) { return knopfText(x) === norm(t); })[0];
+    haken(c, name);
+  };
+  var los = function (roh) {
+    var i = String(roh || '').indexOf(KENNUNG), d;
+    if (i < 0) { alert('Sipla füllen: In der Zwischenablage sind keine Sipla-Daten.\nIn PRÜFPLAN AKTIV beim Bauwerk auf der Sipla-Seite „Für Workflow kopieren“ tippen, dann noch mal.'); return; }
+    try { d = JSON.parse(String(roh).slice(i + KENNUNG.length)); } catch (e) { alert('Sipla füllen: Die Daten sind unvollständig. Bitte in der App noch mal „Für Workflow kopieren“.'); return; }
+    // Erst Auswahl und Knöpfe (danach zeigt der Workflow die passenden Felder), dann die Texte
+    auswahl(feld(36), d.netz, 'Zuständiges AIM Netz');
+    rund(194, 'Instandhaltungsmaßnahme der DB InfraGO AG', 'Maßnahmencluster');
+    auswahl(feld(3), d.lage, 'Auswahl Freie Strecke / Bahnhof');
+    rund(111, 'Feste Arbeitsstelle', 'Art der Arbeitsstelle');
+    hakenText('Arbeitsgleis gesperrt', 'Räumzeit: Arbeitsgleis gesperrt');
+    hakenNr(151, 'mit Warnanlage: nicht zutreffend');
+    hakenNr(154, 'Maximale Entfaltungslänge: nicht zutreffend');
+    hakenNr(152, 'Anzahl weiterer Seitenläufer: nicht zutreffend');
+    if (d.absperr === 'ja' || d.absperr === 'nein') rund(18, d.absperr === 'ja' ? 'Ja' : 'Nein', '1.8 Absperrposten');
+    if (d.beteiligt === 'ja' || d.beteiligt === 'nein') rund(121, d.beteiligt === 'ja' ? 'zutreffend' : 'nicht zutreffend', '1.9 Weitere beteiligte Unternehmen', true);
+    rund(170, 'nicht zutreffend', '1.10 Mindestdauer von Sperrpausen');
+    rund(171, 'Nein', '1.11 ATWS-Ketten');
+    setTimeout(function () {
+      text(feld(195), d.shareplan, 'SharePlan ID');
+      text(feld(101), d.mail, 'E-Mail Adresse');
+      text(feld(37), d.projekt, 'Projektname');
+      text(feld(2), d.beschreibung, 'Beschreibung');
+      if (d.lage === 'Bahnhof') text(perText(['Betriebsstelle']), d.ort, 'Betriebsstelle');
+      else if (d.lage) text(perText(['VzG-Strecken Nr.']), d.ort, 'VzG-Strecken Nr.');
+      text(perText(['Gleis (v./n. Bf.) / Weiche / Signal', 'Gleis(e)/Weiche(n)/Signal(e) Nr.']), d.gleis, 'Gleis / Weiche / Signal');
+      text(perText(['von km']), d.vonKm, 'von km');
+      text(perText(['bis km']), d.bisKm, 'bis km');
+      text(feld(6), d.beschaeftigte, 'Gleichzeitig anwesende Beschäftigte');
+      text(feld(16), d.weg, '1.6 Wege');
+      text(feld(17), d.weitere, '1.7 Weitere Angaben');
+      if (d.absperr === 'ja') text(feld(120), d.absperrText, '1.8 Begründung');
+      var selbst = ['SAP-Auftragsnummer', '1.4 Dauer der Arbeiten', '1.5.1 Arbeitsbreite (Spalten A bis E)', 'ohne Warnanlage: Anzahl, Maschine, Störschallpegel',
+        'Sicherungsunternehmen und Sicherungsüberwachung über „T“', 'Lageplan unter der Büroklammer'];
+      if (d.beteiligt === 'ja') selbst.splice(4, 0, '1.9 beteiligte Firmen');
+      alert('Sipla füllen' + (d.bauwerk ? ': ' + d.bauwerk : '') + '\n\n' + gefuellt.length + ' Felder ausgefüllt (grün umrandet).'
+        + (gelassen.length ? '\n\nNicht geändert, da stand schon etwas anderes drin:\n- ' + gelassen.join('\n- ') : '')
+        + (fehlt.length ? '\n\nNicht gefunden:\n- ' + fehlt.join('\n- ') : '')
+        + '\n\nBitte selbst eintragen:\n- ' + selbst.join('\n- ')
+        + '\n\nAbgesendet wurde nichts. Bitte alles prüfen.');
+    }, 500);
+  };
+  var fragen = function () {
+    var t = prompt('Sipla füllen: Bitte die Daten aus PRÜFPLAN AKTIV hier einfügen (Strg+V oder lange tippen, Einfügen):', '');
+    if (t) los(t);
+  };
+  try { if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(function (t) { if (String(t || '').indexOf(KENNUNG) >= 0) los(t); else fragen(); }, fragen); else fragen(); }
+  catch (e) { fragen(); }
+}
+PA.workflowLesezeichen = () => 'javascript:' + encodeURIComponent('(' + siplaFuellen.toString() + ')();void 0');
+
+// ---------- Lesezeichen einrichten (einmal je Gerät) ----------
+PA.workflowEinrichten = () => {
+  const url = PA.workflowLesezeichen();
+  const f = PA.fenster('Lesezeichen „Sipla füllen“',
+    '<p style="font-size:16px">Einmal je Gerät einrichten. Danach im Workflow „Neuer Abschnitt 1“ (V10) öffnen, hier beim Bauwerk „Für Workflow kopieren“ und im Workflow „Sipla füllen“ antippen.</p>'
+    + (PA.kann.tablet ? '' : '<h3 style="margin:14px 0 6px">Laptop</h3><p style="font-size:16px">Die Favoritenleiste einblenden (Strg+Umschalt+B). Dann diesen Knopf mit der Maus in die Favoritenleiste ziehen:</p>'
+      + '<p><a class="gross pa-wf-ziehen" draggable="true" href="' + E(url) + '" title="In die Favoritenleiste ziehen">Sipla füllen</a></p>')
+    + '<h3 style="margin:14px 0 6px">' + (PA.kann.tablet ? 'Tablet' : 'Tablet (oder wenn Ziehen nicht geht)') + '</h3>'
+    + '<ol style="font-size:16px;padding-left:22px;line-height:1.45"><li>Hier auf „Lesezeichen kopieren“ tippen.</li><li>Im Browser irgendeine Seite mit dem Stern als Lesezeichen speichern.</li>'
+    + '<li>Das Lesezeichen bearbeiten: Name „Sipla füllen“, bei der Adresse alles löschen und das Kopierte einfügen. Speichern.</li>'
+    + '<li>Benutzen: im Workflow oben in die Adresszeile „Sipla füllen“ tippen und den Vorschlag mit dem Stern antippen.</li></ol>'
+    + '<div class="unten"><button type="button" class="zweit" data-wf="zu">Schließen</button><button type="button" class="gross" data-wf="kopie">Lesezeichen kopieren</button></div>');
+  const a = f.querySelector('.pa-wf-ziehen');
+  if (a) a.addEventListener('click', e => { e.preventDefault(); PA.toast('Nicht anklicken, sondern in die Favoritenleiste ziehen.'); });
+  f.addEventListener('click', e => {
+    const k = e.target.closest('[data-wf]'); if (!k) return;
+    if (k.dataset.wf === 'zu') f.zu();
+    else {
+      const fertig = () => PA.toast('Lesezeichen kopiert. Jetzt im Browser als Adresse eines Lesezeichens einfügen.');
+      try { navigator.clipboard.writeText(url).then(fertig, () => PA.kopiere(url, k)); } catch(x){ PA.kopiere(url, k); }
+    }
+  });
+  return f;
+};
+PA.css('.pa-wf-ziehen{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;cursor:grab;padding:0 22px;min-height:52px}');
 })();
 </script>
 <!-- ausbleibe.js -->
