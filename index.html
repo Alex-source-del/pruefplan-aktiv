@@ -452,7 +452,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V19</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V20</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -554,7 +554,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V19';
+PA.VERSION = 'V20';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -5658,7 +5658,7 @@ PA.on('geaendert', () => { if (offen) offen.neu(); });
 <!-- workflow.js -->
 <script>// ===== PRÜFPLAN AKTIV: Sipla per Lesezeichen im SiPla Workflow ausfüllen (03.12.2026) =====
 // Auf der Sipla-Seite legt „Für Workflow kopieren“ die Angaben in die Zwischenablage (Kennzeile + JSON).
-// Das Lesezeichen „Sipla füllen“ läuft im Browser auf der Workflow-Seite (Neuer Abschnitt 1, V10), liest die Zwischenablage
+// Das Lesezeichen „Sipla füllen“ läuft im Browser auf der Workflow-Seite (Neuer Abschnitt 1, V10), fragt nach den eingefügten Daten
 // und trägt nur die normalen Felder ein. Nicht: Tabellen (SAP-Nummer, Dauer, Arbeitsbreite, Maschinen, Firmen),
 // Sicherungsunternehmen und -überwachung (nur über „T“ wählbar), Ansprechpartner (füllt der Workflow selbst), Anlagen.
 // Es füllt nur leere Felder und drückt nie „Absenden“. Keine Anmeldedaten, nichts geht ins Netz.
@@ -5685,7 +5685,7 @@ PA.workflowText = b => KENNUNG + '\n' + JSON.stringify(PA.workflowDaten(b));
 PA.workflowKopieren = (b, knopf) => {
   const text = PA.workflowText(b);
   const fertig = () => { document.querySelectorAll('button.kopiert').forEach(x => x.classList.remove('kopiert')); if (knopf) knopf.classList.add('kopiert');
-    PA.toast('Für den Workflow kopiert. Jetzt im Workflow „Sipla füllen“ antippen.'); };
+    PA.toast('Für den Workflow kopiert. Jetzt im Workflow „Sipla füllen“, Strg+V, OK.'); };
   const notweg = () => {
     const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
     document.body.appendChild(ta); ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch(e){} ta.remove();
@@ -5722,10 +5722,11 @@ function siplaFuellen(){
     }
     return null;
   };
-  var text = function (el, wert, name) {
+  // leer: was der Workflow selbst vorträgt, gilt als leer (SharePlan „CS-“)
+  var text = function (el, wert, name, leer) {
     wert = String(wert || '').trim(); if (!wert) return;
     if (!el || !sichtbar(el)) { fehlt.push(name); return; }
-    var alt = String(el.value || '').trim();
+    var alt = String(el.value || '').trim(); if (leer && leer.indexOf(alt) >= 0 && alt !== wert) alt = '';
     if (alt && alt !== wert) { gelassen.push(name); return; }
     if (alt !== wert) { el.value = wert; feuer(el); }
     markiere(el); gefuellt.push(name);
@@ -5784,7 +5785,9 @@ function siplaFuellen(){
     rund(170, 'nicht zutreffend', '1.10 Mindestdauer von Sperrpausen');
     rund(171, 'Nein', '1.11 ATWS-Ketten');
     setTimeout(function () {
-      text(feld(195), d.shareplan, 'SharePlan ID');
+      text(feld(195), d.shareplan, 'SharePlan ID', ['CS-']);
+      // „Arbeitsgleis gesperrt“ löscht im Workflow die Vorwahl „nein“ beim Nachbargleis: wieder „nein“ (wie in der App)
+      rund(116, 'nein', 'Arbeiten im Nachbargleis');
       text(feld(101), d.mail, 'E-Mail Adresse');
       text(feld(37), d.projekt, 'Projektname');
       text(feld(2), d.beschreibung, 'Beschreibung');
@@ -5807,12 +5810,9 @@ function siplaFuellen(){
         + '\n\nAbgesendet wurde nichts. Bitte alles prüfen.');
     }, 500);
   };
-  var fragen = function () {
-    var t = prompt('Sipla füllen: Bitte die Daten aus PRÜFPLAN AKTIV hier einfügen (Strg+V oder lange tippen, Einfügen):', '');
-    if (t) los(t);
-  };
-  try { if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(function (t) { if (String(t || '').indexOf(KENNUNG) >= 0) los(t); else fragen(); }, fragen); else fragen(); }
-  catch (e) { fragen(); }
+  // Immer über das Einfüge-Kästchen (03.12.2026): das direkte Lesen der Zwischenablage klappte im Workflow nicht zuverlässig
+  var t = prompt('Sipla füllen: Daten aus PRÜFPLAN AKTIV hier einfügen (Strg+V, am Tablet lange tippen und Einfügen), dann OK:', '');
+  if (t) los(t);
 }
 PA.workflowLesezeichen = () => 'javascript:' + encodeURIComponent('(' + siplaFuellen.toString() + ')();void 0');
 
@@ -5820,7 +5820,7 @@ PA.workflowLesezeichen = () => 'javascript:' + encodeURIComponent('(' + siplaFue
 PA.workflowEinrichten = () => {
   const url = PA.workflowLesezeichen();
   const f = PA.fenster('Lesezeichen „Sipla füllen“',
-    '<p style="font-size:16px">Einmal je Gerät einrichten. Danach im Workflow „Neuer Abschnitt 1“ (V10) öffnen, hier beim Bauwerk „Für Workflow kopieren“ und im Workflow „Sipla füllen“ antippen.</p>'
+    '<p style="font-size:16px">Einmal je Gerät einrichten. Danach im Workflow „Neuer Abschnitt 1“ (V10) öffnen, hier beim Bauwerk „Für Workflow kopieren“, im Workflow „Sipla füllen“ antippen, Strg+V und OK.</p>'
     + (PA.kann.tablet ? '' : '<h3 style="margin:14px 0 6px">Laptop</h3><p style="font-size:16px">Die Favoritenleiste einblenden (Strg+Umschalt+B). Dann diesen Knopf mit der Maus in die Favoritenleiste ziehen:</p>'
       + '<p><a class="gross pa-wf-ziehen" draggable="true" href="' + E(url) + '" title="In die Favoritenleiste ziehen">Sipla füllen</a></p>')
     + '<h3 style="margin:14px 0 6px">' + (PA.kann.tablet ? 'Tablet' : 'Tablet (oder wenn Ziehen nicht geht)') + '</h3>'
