@@ -82,7 +82,7 @@
     el.forEach(function (x, i) {
       if (!werte[i]) return;
       if (String(x.value || '').trim() !== werte[i]) {
-        x.dispatchEvent(new Event('focus')); x.value = werte[i];
+        x.value = werte[i];   // ohne „focus“: das öffnete im Workflow den Kalender
         ['input', 'keyup', 'change', 'blur'].forEach(function (t) { x.dispatchEvent(new Event(t, {bubbles: true})); });
       }
       markiere(x);
@@ -108,9 +108,9 @@
   };
   var knopfMitText = function (docs, text) {
     for (var i = 0; i < docs.length; i++) {
-      var k = Array.prototype.filter.call(docs[i].querySelectorAll('button, input[type=button], input[type=submit], a, span'), function (x) {
-        return sichtbar(x) && norm(x.value || x.textContent) === norm(text) && !(x.querySelector && x.querySelector('button, a, span'));
-      })[0];
+      var k = Array.prototype.filter.call(docs[i].querySelectorAll('button, input[type=button], input[type=submit], a, span, div, td'), function (x) {
+        return sichtbar(x) && norm(x.value || x.textContent) === norm(text) && (/^(BUTTON|INPUT)$/.test(x.tagName) || !x.querySelector('*') || !x.querySelector('div, td, table, span span'));
+      }).sort(function (a, b) { return (/^(BUTTON|INPUT|A)$/.test(b.tagName) ? 1 : 0) - (/^(BUTTON|INPUT|A)$/.test(a.tagName) ? 1 : 0); })[0];
       if (k) return k;
     }
     return null;
@@ -205,11 +205,9 @@
       if (!tabelle(115, d.breite, '1.5.1 Arbeitsbreite (Spalten A bis E)')) selbst.push('1.5.1 Arbeitsbreite (Spalten A bis E)');
       if (!tabelle(158, d.maschinen, 'ohne Warnanlage: Anzahl, Maschine, Störschallpegel')) selbst.push('ohne Warnanlage: Anzahl, Maschine, Störschallpegel');
       if (d.beteiligt === 'ja') selbst.push('1.9 beteiligte Firmen');
+      // Zuständige Sicherungsüberwachung bleibt leer (03.12.2026): die kommt aus Abschnitt 2 (BzS), kein Pflichtfeld
       tWahl(15, d.unternehmen, 'Vorgeschlagenes Sicherungsunternehmen').then(function (a) {
-        if (!a) selbst.push('Vorgeschlagenes Sicherungsunternehmen über „T“');
-        return tWahl(68, d.ueberwachung, 'Zuständige Sicherungsüberwachung');
-      }).then(function (b) {
-      if (!b) selbst.push('Zuständige Sicherungsüberwachung über „T“');
+      if (!a) selbst.push('Vorgeschlagenes Sicherungsunternehmen über „T“');
       selbst.push('Lageplan unter der Büroklammer');
       alert('Sipla füllen' + (d.bauwerk ? ': ' + d.bauwerk : '') + '\n\n' + gefuellt.length + ' Felder ausgefüllt (grün umrandet).'
         + (gelassen.length ? '\n\nNicht geändert, da stand schon etwas anderes drin:\n- ' + gelassen.join('\n- ') : '')
