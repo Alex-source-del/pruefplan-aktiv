@@ -452,7 +452,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V26</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V27</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -554,7 +554,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V26';
+PA.VERSION = 'V27';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -801,7 +801,7 @@ PA.herunterladen = (bytes, name, typ) => {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
 };
 // Feste Ordner (02.12.2026 Listen, 03.12.2026 Sipla): einmal wählen, danach ohne Frage. Geht das Gerät nicht mit Ordnern um, wird wie bisher heruntergeladen.
-// „Listen Aktiv“: alles aus dem Prüfplan (Formulare, SAP-Liste, Excel, Einladung). „Sipla“: die Mails zum Sipla (VRAO, fertiger Sipla).
+// „Listen Aktiv“: alles aus dem Prüfplan (Formulare, SAP-Liste, Excel, Einladung). „Sipla“: Mails zum Sipla (VRAO, fertiger Sipla) und Lagepläne.
 async function ordnerRecht(h){
   try { if (await h.queryPermission({mode: 'readwrite'}) === 'granted') return true; } catch(e){}
   return false;
@@ -856,8 +856,8 @@ const LISTEN = ordnerDienst({schluessel: 'listenOrdner', id: 'listen', kl: 'pa-l
   frage: 'Wohin sollen Formulare, SAP-Liste und Excel? Einmal einen Ordner wählen, zum Beispiel „Listen Aktiv“ auf dem Desktop. Danach landen alle Listen dort.'});
 PA.listenOrdner = LISTEN.holen;
 PA.speichereDatei = LISTEN.speichern;
-const SIPLA_ORDNER = ordnerDienst({schluessel: 'siplaOrdner', id: 'sipla', kl: 'pa-so', titel: 'Ordner für Sipla-Mails', beispiel: 'Sipla',
-  frage: 'Wohin sollen die Mails zum Sipla (VRAO und fertiger Sipla)? Einmal einen Ordner wählen, zum Beispiel „Sipla“ auf dem Desktop. Danach landen diese Mails dort.'});
+const SIPLA_ORDNER = ordnerDienst({schluessel: 'siplaOrdner', id: 'sipla', kl: 'pa-so', titel: 'Ordner für Sipla', beispiel: 'Sipla',
+  frage: 'Wohin sollen die Sachen zum Sipla (Mails mit VRAO und fertigem Sipla, Lagepläne)? Einmal einen Ordner wählen, zum Beispiel „Sipla“ auf dem Desktop. Danach landen sie dort.'});
 PA.siplaOrdner = SIPLA_ORDNER.holen;
 PA.speichereDateiSipla = SIPLA_ORDNER.speichern;
 // Datei(en) wählen. Gibt Promise<File[]>.
@@ -4633,6 +4633,240 @@ PA.korrekturen = () => { signalausleger10(); bemerkungen1(); sonderAus1(); netzA
 PA.on('start', () => Promise.resolve(PA.bereit).then(PA.korrekturen));
 })();
 </script>
+<!-- lageplan.js -->
+<script>// ===== PRÜFPLAN AKTIV: Lageplan auf der Sipla-Seite (Bauschritt 3, 03.12.2026) =====
+// Nur am Laptop (Ordner wählbar, kein Tablet). Die Lagepläne kommen aus SharePoint, per OneDrive auf den Laptop synchronisiert:
+//   Cottbus: Ordner je Strecke („6153 Berlin - Frankfurt (Oder) - Guben“), darin Bilder je Bahnhof („01 BERK.png“).
+//   Berlin:  Ordner je Netzbezirk („3Q1 - Netzbezirk Grunewald“), darin meist PDFs mit Strecke und Kürzel im Namen („6109 6118 BCHB.pdf“).
+// Er wählt einmal die Ordner (mehrere möglich). Die App sucht die Lagepläne zur Strecke (bei Berlin im Ordner des Netzbezirks),
+// springt beim Bahnhof gleich auf den passenden (Kürzel), sonst wählt er aus der Liste. Ein Tipp auf die Brücke zeichnet
+// rotes Kästchen, Pfeil und „ARBEITSSTELLE“ ein. „Für den Workflow speichern“ legt das Bild in den Ordner „Sipla“.
+// Gemerkt wird am Bauwerk (b.sipla): lageplan (Pfad im Ordner), lageXY ({x, y} von 0 bis 1), lageSeite (bei PDFs).
+(function(){
+'use strict';
+const PA = window.PA;
+const E = PA.esc;
+const IDB = 'lageplanOrdner';
+const ENDUNG = /\.(png|jpe?g|pdf)$/i;
+
+PA.lageplanGeht = () => !!(PA.kann && PA.kann.ordner && !PA.kann.tablet);
+
+// ---------- Ordner ----------
+let ordnerListe = null;   // [{name, h}]
+PA.lageplanOrdner = async () => { if (!ordnerListe) { try { ordnerListe = (await PA.idbLesen(IDB)) || []; } catch(e){ ordnerListe = []; } } return ordnerListe; };
+const ordnerMerken = async l => { ordnerListe = l; index = null; await PA.idbSchreiben(IDB, l); };
+PA.lageplanOrdnerDazu = async () => {
+  let h; try { h = await window.showDirectoryPicker({id: 'lageplan', mode: 'read'}); } catch(e){ return null; }
+  const l = (await PA.lageplanOrdner()).filter(x => x.name !== h.name).concat([{name: h.name, h}]);
+  await ordnerMerken(l); return h;
+};
+PA.lageplanOrdnerWeg = async name => ordnerMerken((await PA.lageplanOrdner()).filter(x => x.name !== name));
+const recht = async (h, fragen) => {
+  try { if (await h.queryPermission({mode: 'read'}) === 'granted') return true; if (fragen) return await h.requestPermission({mode: 'read'}) === 'granted'; } catch(e){}
+  return false;
+};
+
+// ---------- Verzeichnis lesen ----------
+// Ebene 1: Strecken- bzw. Netzbezirk-Ordner, darin die Dateien (Unterordner darunter werden nicht gelesen).
+// Eintrag: {pfad, name, h (Datei-Griff), ordner (Name Ebene 1), wurzel, strecken:[…], netzBz, kuerzel:[…], datum ('JJJJMMTT' oder '')}
+let index = null;
+const KUERZEL_NEIN = new Set(['PDF', 'PNG', 'JPG', 'JPEG', 'ALT', 'NEU', 'AB', 'UND', 'STR', 'BF', 'HP', 'SPD']);
+const datumAus = n => {
+  let m = /(\d{1,2})[.-](\d{1,2})[.-](\d{4}|\d{2})(?!\d)/.exec(n);
+  if (m) { const j = m[3].length === 2 ? '20' + m[3] : m[3]; return j + PA.pad(+m[2]) + PA.pad(+m[1]); }
+  m = /(?<!\d)(20\d{2})(\d{2})(\d{2})(?!\d)/.exec(n);
+  return m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31 ? m[1] + m[2] + m[3] : '';
+};
+PA.lageplanEintrag = (wurzel, ordner, name) => {
+  const ohne = name.replace(ENDUNG, '');
+  const strecken = [...new Set((ordner + ' ' + ohne).match(/(?<!\d)\d{4}(?!\d)/g) || [])].filter(x => !/^(19|20)\d\d$/.test(x) || /^\d{4}\s/.test(ordner));
+  const nb = /^\s*(\d[A-Z]\d)\b/.exec(ordner);
+  const kuerzel = [...new Set((ohne.toUpperCase().match(/(?<![A-ZÄÖÜ])[A-Z][A-Z0-9 ]{1,4}(?![A-ZÄÖÜa-zäöü])/g) || []).map(k => k.trim()).filter(k => /^[A-Z][A-Z0-9]{1,4}$/.test(k) && !KUERZEL_NEIN.has(k)))];
+  return {pfad: wurzel + '/' + ordner + '/' + name, name, ordner, wurzel, strecken, netzBz: nb ? nb[1] : '', kuerzel, datum: datumAus(ohne)};
+};
+PA.lageplanIndex = async (neu) => {
+  if (index && !neu) return index;
+  const aus = [];
+  for (const o of await PA.lageplanOrdner()) {
+    if (!(await recht(o.h))) continue;
+    try {
+      for await (const [n1, h1] of o.h.entries()) {
+        if (h1.kind !== 'directory') continue;
+        for await (const [n2, h2] of h1.entries()) {
+          if (h2.kind === 'file' && ENDUNG.test(n2)) aus.push(Object.assign(PA.lageplanEintrag(o.name, n1, n2), {h: h2}));
+        }
+      }
+    } catch(e){}
+  }
+  return (index = aus);
+};
+
+// ---------- Passende Lagepläne zum Bauwerk ----------
+let bst = null;
+PA.betriebsstelleName = k => {
+  if (!bst) { try { const el = document.getElementById('paBetriebsstellen'); bst = el ? JSON.parse(el.textContent).b || {} : {}; } catch(e){ bst = {}; } }
+  return bst[String(k || '').toUpperCase()] || '';
+};
+const kuerzelVon = b => {
+  const d = PA.siplaDaten ? PA.siplaDaten(b) : {};
+  const m = /^([A-Z][A-Z ]{0,4}?)\s*\//.exec(String(d.betriebsstelle || '').toUpperCase()) || /^([A-Z][A-Z ]{0,4}?)-/.exec(String(b.tp || '').trim().toUpperCase());
+  return m ? m[1].trim() : '';
+};
+// Liste: Lagepläne der Strecke; mit Netzbezirk-Ordner nur der des Bauwerks. Vorschlag: Kürzel passt, sonst keiner. Neueste zuerst bei gleichem Kürzel.
+PA.lageplanPassend = (b, l) => {
+  const s = PA.streckeText(b.strecke), nb = String(b.netzBz || '').toUpperCase().trim();
+  let kand = (l || []).filter(e => e.strecken.includes(s) && (!e.netzBz || !nb || e.netzBz === nb));
+  if (!kand.length && nb) kand = (l || []).filter(e => e.strecken.includes(s));   // Netzbezirk passt nicht zum Ordner: alle der Strecke
+  kand.sort((p, q) => p.ordner === q.ordner ? p.name.localeCompare(q.name, 'de', {numeric: true}) : p.ordner.localeCompare(q.ordner, 'de', {numeric: true}));
+  const k = kuerzelVon(b);
+  const treffer = k ? kand.filter(e => e.kuerzel.includes(k)).sort((p, q) => (q.datum || '').localeCompare(p.datum || '') || p.name.length - q.name.length) : [];
+  return {liste: kand, vorschlag: treffer[0] || null, kuerzel: k};
+};
+PA.lageplanText = e => {
+  const namen = e.kuerzel.map(k => PA.betriebsstelleName(k)).filter(Boolean);
+  return e.name.replace(ENDUNG, '') + (namen.length ? ' (' + namen.join(', ') + ')' : '') + (e.wurzel ? ' · ' + e.ordner : '');
+};
+
+// ---------- Bild laden (Bild oder PDF-Seite) ----------
+const cache = new Map();   // pfad|seite -> {bild: canvas, seiten}
+function pdfjs(){
+  if (!window.pdfjsLib) for (const id of ['pdfjsWorkerSrc', 'pdfjsSrc']) { const q = document.getElementById(id); if (q) { const sc = document.createElement('script'); sc.textContent = q.textContent; document.head.appendChild(sc); } }
+  return window.pdfjsLib;
+}
+PA.lageplanLaden = async (e, seite) => {
+  seite = seite || 1;
+  const k = e.pfad + '|' + seite; if (cache.has(k)) return cache.get(k);
+  const f = await e.h.getFile();
+  let bild, seiten = 1;
+  if (/\.pdf$/i.test(e.name)) {
+    const lib = pdfjs(); if (!lib) throw new Error('kein pdf.js');
+    const doc = await lib.getDocument({data: new Uint8Array(await f.arrayBuffer()), isEvalSupported: false}).promise;
+    seiten = doc.numPages; const p = await doc.getPage(Math.min(seite, seiten));
+    const v1 = p.getViewport({scale: 1}), vp = p.getViewport({scale: Math.min(4, 2600 / Math.max(v1.width, v1.height))});
+    bild = document.createElement('canvas'); bild.width = Math.round(vp.width); bild.height = Math.round(vp.height);
+    const cx = bild.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, bild.width, bild.height);
+    await p.render({canvasContext: cx, viewport: vp}).promise;
+  } else {
+    const url = URL.createObjectURL(f);
+    try {
+      const img = await new Promise((ok, nein) => { const i = new Image(); i.onload = () => ok(i); i.onerror = nein; i.src = url; });
+      bild = document.createElement('canvas'); bild.width = img.naturalWidth; bild.height = img.naturalHeight;
+      const cx = bild.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, bild.width, bild.height); cx.drawImage(img, 0, 0);
+    } finally { URL.revokeObjectURL(url); }
+  }
+  const r = {bild, seiten}; cache.set(k, r); return r;
+};
+
+// ---------- Einzeichnen: rotes Kästchen, Pfeil, „ARBEITSSTELLE“ ----------
+PA.lageplanZeichnen = (bild, xy) => {
+  const c = document.createElement('canvas'); c.width = bild.width; c.height = bild.height;
+  const cx = c.getContext('2d'); cx.drawImage(bild, 0, 0);
+  if (!xy) return c;
+  const W = c.width, H = c.height, s = Math.max(1, Math.min(W, H) / 600);
+  const x = xy.x * W, y = xy.y * H, b = 26 * s, h = 18 * s;
+  cx.lineWidth = 4 * s; cx.strokeStyle = '#e00000'; cx.fillStyle = '#e00000';
+  cx.strokeRect(x - b, y - h, 2 * b, 2 * h);
+  // Pfeil von schräg oben auf das Kästchen; liegt die Stelle zu weit oben, von unten
+  const oben = y - h - 90 * s > 30 * s, dy = oben ? -1 : 1, rechts = x + 150 * s < W ? 1 : -1;
+  const ax = x + rechts * 70 * s, ay = y + dy * (h + 70 * s), ex = x + rechts * 14 * s, ey = y + dy * (h + 8 * s);
+  cx.beginPath(); cx.moveTo(ax, ay); cx.lineTo(ex, ey); cx.stroke();
+  const w = Math.atan2(ey - ay, ex - ax), sp = 16 * s;
+  cx.beginPath(); cx.moveTo(ex, ey); cx.lineTo(ex - sp * Math.cos(w - 0.45), ey - sp * Math.sin(w - 0.45)); cx.lineTo(ex - sp * Math.cos(w + 0.45), ey - sp * Math.sin(w + 0.45)); cx.closePath(); cx.fill();
+  cx.font = 'bold ' + Math.round(22 * s) + 'px Arial, sans-serif'; cx.textBaseline = dy < 0 ? 'bottom' : 'top';
+  const t = 'ARBEITSSTELLE', tw = cx.measureText(t).width;
+  let tx = rechts > 0 ? ax : ax - tw; tx = Math.max(4, Math.min(W - tw - 4, tx));
+  const ty = ay + dy * 6 * s;
+  cx.lineWidth = 6 * s; cx.strokeStyle = '#fff'; cx.strokeText(t, tx, ty); cx.fillText(t, tx, ty);
+  return c;
+};
+const dateiName = t => String(t || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
+PA.lageplanSpeichern = async (b, c) => {
+  let blob = await new Promise(ok => c.toBlob(ok, 'image/png')), endung = '.png';
+  if (blob.size > 4.8 * 1024 * 1024) { blob = await new Promise(ok => c.toBlob(ok, 'image/jpeg', 0.9)); endung = '.jpg'; }   // Workflow: höchstens 5 MB
+  const name = dateiName('Lageplan ' + (b.name || 'Bauwerk')) + endung;
+  return {wie: await PA.speichereDateiSipla(blob, name, endung === '.png' ? 'image/png' : 'image/jpeg'), name, groesse: blob.size};
+};
+
+// ---------- Bereich auf der Sipla-Seite ----------
+PA.lageplanHtml = b => PA.lageplanGeht() ? '<h3>Lageplan</h3><div class="pa-lp" data-bw="' + E(b.id) + '"><p class="pa-leise">Lagepläne werden gesucht …</p></div>' : '';
+const setze = (b, aend) => { const s = Object.assign({}, b.sipla || {}, aend); PA.setze(b, 'sipla', s); };
+PA.lageplanFuellen = async (slot, b) => {
+  if (!slot || !PA.lageplanGeht()) return;
+  const ordner = await PA.lageplanOrdner();
+  const einrichten = (text) => {
+    slot.innerHTML = '<p style="font-size:15px">' + text + '</p>'
+      + (ordner.length ? '<p class="pa-leise">Gewählt: ' + ordner.map(o => E(o.name) + ' <button type="button" class="pa-sp-link" data-lp-weg="' + E(o.name) + '">entfernen</button>').join(' · ') + '</p>' : '')
+      + '<div class="pa-sp-knoepfe"><button type="button" class="zweit" data-lp="dazu">' + (ordner.length ? 'Weiteren Ordner wählen' : 'Lageplan-Ordner wählen') + '</button>'
+      + (ordner.length ? '<button type="button" class="zweit" data-lp="neu">Noch mal suchen</button>' : '') + '</div>';
+  };
+  if (!ordner.length) { einrichten('Einmal die Lageplan-Ordner wählen: „BetraDoku_Cottbus - Lagepläne“ und den Berliner Ordner (beide unter „Deutsche Bahn“). Danach sucht die App die Lagepläne selbst.'); return; }
+  const ohneRecht = []; for (const o of ordner) if (!(await recht(o.h))) ohneRecht.push(o);
+  if (ohneRecht.length === ordner.length) {
+    slot.innerHTML = '<p style="font-size:15px">Die App braucht einmal wieder Zugriff auf die Lageplan-Ordner.</p><div class="pa-sp-knoepfe"><button type="button" class="gross" data-lp="recht">Zugriff erlauben</button></div>';
+    return;
+  }
+  const l = await PA.lageplanIndex();
+  const {liste, vorschlag, kuerzel} = PA.lageplanPassend(b, l);
+  if (!liste.length) { einrichten('Für Strecke ' + E(PA.streckeText(b.strecke)) + (b.netzBz ? ' (Netzbezirk ' + E(b.netzBz) + ')' : '') + ' ist in den gewählten Ordnern kein Lageplan.'); return; }
+  const d = PA.siplaDaten(b);
+  const gew = liste.find(e => e.pfad === d.lageplan) || vorschlag;
+  // erst fertig bauen, dann auf einmal einsetzen (kein Flackern beim Neuzeichnen der Sipla-Seite)
+  const t = document.createElement('div');
+  t.innerHTML = '<div class="pa-sp-z"><label>Lageplan (' + liste.length + ' zur Strecke ' + E(PA.streckeText(b.strecke)) + (kuerzel ? ', Bahnhof ' + E(kuerzel) : '') + ')</label>'
+    + '<select class="feld pa-lp-wahl"><option value="">Bitte wählen</option>' + liste.map(e => '<option value="' + E(e.pfad) + '"' + (gew && e.pfad === gew.pfad ? ' selected' : '') + '>' + E(PA.lageplanText(e)) + '</option>').join('') + '</select></div>'
+    + '<div class="pa-lp-bild"></div>';
+  const ziel = t.querySelector('.pa-lp-bild'), fertig = () => slot.replaceChildren(...t.childNodes);
+  if (!gew) { ziel.innerHTML = '<p class="pa-leise">Bitte oben den Lageplan wählen.</p>'; fertig(); return; }
+  let r;
+  try { r = await PA.lageplanLaden(gew, d.lageSeite || 1); }
+  catch(e){ ziel.innerHTML = '<p class="hinweis">Der Lageplan lässt sich nicht öffnen. Ist OneDrive verbunden?</p>'; fertig(); return; }
+  const c = PA.lageplanZeichnen(r.bild, d.lageplan === gew.pfad ? d.lageXY : null);
+  c.className = 'pa-lp-canvas';
+  ziel.innerHTML = (r.seiten > 1 ? '<div class="pa-lp-seiten">Seite: ' + Array.from({length: r.seiten}, (x, i) => '<button type="button" class="zweit' + ((d.lageSeite || 1) === i + 1 ? ' an' : '') + '" data-lp-seite="' + (i + 1) + '">' + (i + 1) + '</button>').join('') + '</div>' : '')
+    + '<p class="pa-leise">' + (d.lageXY && d.lageplan === gew.pfad ? 'Eingezeichnet. Sitzt es nicht, einfach woanders auf die Brücke tippen.' : 'Auf die Brücke tippen, dann wird die Arbeitsstelle eingezeichnet.') + '</p>';
+  const rahmen = document.createElement('div'); rahmen.className = 'pa-lp-rahmen'; rahmen.appendChild(c); ziel.appendChild(rahmen);
+  const kn = document.createElement('div'); kn.className = 'pa-sp-knoepfe';
+  kn.innerHTML = '<button type="button" class="gross" data-lp="speichern"' + (d.lageXY && d.lageplan === gew.pfad ? '' : ' disabled') + '>Für den Workflow speichern</button><button type="button" class="zweit" data-lp="einrichten">Ordner</button>';
+  ziel.appendChild(kn);
+  fertig();
+  c.addEventListener('click', ev => {
+    const q = c.getBoundingClientRect();
+    const xy = {x: Math.round((ev.clientX - q.left) / q.width * 1e4) / 1e4, y: Math.round((ev.clientY - q.top) / q.height * 1e4) / 1e4};
+    setze(b, {lageplan: gew.pfad, lageXY: xy, lageSeite: d.lageSeite || 1});
+  });
+};
+// Klicks im Bereich (einmal am Sipla-Fenster)
+PA.lageplanKlick = async (ev, b, slot) => {
+  const k = ev.target.closest('[data-lp], [data-lp-weg], [data-lp-seite]');
+  if (k && k.dataset.lp === 'dazu') { if (await PA.lageplanOrdnerDazu()) PA.lageplanFuellen(slot, b); return true; }
+  if (k && k.dataset.lpWeg) { await PA.lageplanOrdnerWeg(k.dataset.lpWeg); PA.lageplanFuellen(slot, b); return true; }
+  if (k && k.dataset.lp === 'neu') { await PA.lageplanIndex(true); PA.lageplanFuellen(slot, b); return true; }
+  if (k && k.dataset.lp === 'recht') { for (const o of await PA.lageplanOrdner()) await recht(o.h, true); index = null; PA.lageplanFuellen(slot, b); return true; }
+  if (k && k.dataset.lp === 'einrichten') {
+    const ordner = await PA.lageplanOrdner();
+    slot.innerHTML = '<p class="pa-leise">Gewählt: ' + ordner.map(o => E(o.name) + ' <button type="button" class="pa-sp-link" data-lp-weg="' + E(o.name) + '">entfernen</button>').join(' · ') + '</p>'
+      + '<div class="pa-sp-knoepfe"><button type="button" class="zweit" data-lp="dazu">Weiteren Ordner wählen</button><button type="button" class="zweit" data-lp="neu">Noch mal suchen</button></div>';
+    return true;
+  }
+  if (k && k.dataset.lpSeite) { setze(b, {lageSeite: +k.dataset.lpSeite, lageXY: null}); return true; }
+  if (k && k.dataset.lp === 'speichern') {
+    const d = PA.siplaDaten(b), e = (await PA.lageplanIndex()).find(x => x.pfad === d.lageplan);
+    if (!e || !d.lageXY) { PA.toast('Erst auf die Brücke tippen.'); return true; }
+    try { const r = await PA.lageplanLaden(e, d.lageSeite || 1); await PA.lageplanSpeichern(b, PA.lageplanZeichnen(r.bild, d.lageXY)); }
+    catch(x){ PA.toast('Speichern ging nicht.'); }
+    return true;
+  }
+  return false;
+};
+PA.lageplanWahl = (ev, b) => {
+  const s = ev.target.closest('.pa-lp-wahl'); if (!s) return false;
+  setze(b, {lageplan: s.value, lageXY: null, lageSeite: 1}); return true;
+};
+PA.css('.pa-lp-rahmen{max-height:460px;overflow:auto;border:1px solid var(--gr);border-radius:10px;background:#fff}'
+  + '.pa-lp-canvas{display:block;width:100%;height:auto;cursor:crosshair}'
+  + '.pa-lp-seiten{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}.pa-lp-seiten .zweit{height:40px;min-width:44px}.pa-lp-seiten .an{background:var(--d);color:#fff}');
+})();
+</script>
 <!-- liste.js -->
 <script>// ===== PRÜFPLAN AKTIV: Liste (Prüfplan-Seite), Bauwerksseite, Termine, Übersicht mit Prognose =====
 // Punkte 5, 6, 8, 9, 10, 11, 13, 14, 21, 22, 23, A1, A5 und Jahr oben umstellen.
@@ -5423,7 +5657,7 @@ function grund(b){
   return {
     netz: n ? n.name : '', shareplan: 'CS-', sap: PA.siplaSap(b.ih), projekt: '',
     beschreibung: 'Brückenprüfung ' + String(b.name || '').trim(),
-    lage: '', betriebsstelle: PA.siplaBetriebsstelle(b && b.tp), vzg: b && b.strecke ? PA.streckeText(b.strecke) : '',   // VzG = Strecke des Bauwerks (03.12.2026) gleis: '', vonKm: '', bisKm: '',
+    lage: '', betriebsstelle: PA.siplaBetriebsstelle(b && b.tp), vzg: b && b.strecke ? PA.streckeText(b.strecke) : '', gleis: '', vonKm: '', bisKm: '',   // VzG = Strecke des Bauwerks (03.12.2026)
     vonDatum: tr.vonDatum, vonZeit: tr.vonZeit, bisDatum: tr.bisDatum, bisZeit: tr.bisZeit, dauerHinweis: 'durchgehend',
     nachbargleis: '', arbeitsgleis: '',
     geraet: '', beschaeftigte: '', spalteA: '', breiteB: '', spalteC: '', feldD: '', breiteE: '',
@@ -5608,6 +5842,7 @@ function seiteHtml(b){
     + '<span class="pa-sp-st pa-sp-st-' + st + '">' + ({fehlt: 'Sipla fehlt', eingereicht: 'Sipla eingereicht', fertig: 'Sipla fertig'})[st] + '</span></div>'
     + (fehlt.size ? '<div class="pa-sp-meld">Noch ' + fehlt.size + (fehlt.size === 1 ? ' Feld' : ' Felder') + ' rot. Rot = Pflichtfeld fehlt oder ist nicht richtig.</div>' : '<div class="pa-sp-meld pa-sp-ok">Alle Pflichtfelder sind ausgefüllt.</div>')
     + (d.hinweis ? '<div class="pa-sp-meld pa-sp-hinw">Hinweis zum Lageplan: ' + E(d.hinweis) + '</div>' : '')
+    + (PA.lageplanHtml ? PA.lageplanHtml(b) : '')   // Lageplan aus den synchronisierten Ordnern (lageplan.js, nur Laptop)
     + '<h3>Gerät</h3>' + '<div class="pa-sp-wahl pa-sp-geraet' + (d.geraet ? '' : ' pa-sp-rot') + '">' + Object.keys(PA.SIPLA_GERAETE).map(k => '<button type="button" class="zweit' + (d.geraet === k ? ' an' : '') + '" data-geraet="' + k + '" aria-pressed="' + (d.geraet === k) + '">' + E(PA.SIPLA_GERAETE[k].name) + '</button>').join('') + '</div>'
     + '<div class="pa-leise">Zu Fuß kommt dazu, sobald es ein Muster gibt.</div>'
     + '<div class="pa-sp-knoepfe"><button type="button" class="zweit" data-a="anfrage">Daten kopieren</button><button type="button" class="zweit" data-a="einfuegen">Daten einfügen</button>'
@@ -5656,13 +5891,20 @@ PA.siplaOeffnen = b => {
     spaeter = false;
     for (const j of [undefined].concat(Object.keys(PA.daten().plaene || {}))) { const akt = PA.bw(b.id, j); if (akt) { b = akt; break; } }
     const y = blatt.scrollTop;
+    const altLp = inhalt.querySelector('.pa-lp');   // den Lageplan-Bereich behalten, bis er neu gefüllt ist (kein Springen)
     inhalt.innerHTML = seiteHtml(b);
+    const lp = inhalt.querySelector('.pa-lp');
+    if (lp && altLp && altLp.dataset.bw === lp.dataset.bw) lp.replaceWith(altLp);
     blatt.scrollTop = y;
+    if (PA.lageplanFuellen) PA.lageplanFuellen(inhalt.querySelector('.pa-lp'), b);
   };
   inhalt.addEventListener('focusout', () => setTimeout(() => { if (spaeter) neu(); }, 0));
   offen = {b, blatt, neu};
   neu();
   // Eingaben: beim Verlassen des Felds speichern (Datum und Uhrzeit werden dabei in die feste Form gebracht)
+  // Lageplan: Ordner, Auswahl, Seite, Speichern (lageplan.js)
+  inhalt.addEventListener('click', e => { if (PA.lageplanKlick && e.target.closest('.pa-lp')) PA.lageplanKlick(e, b, inhalt.querySelector('.pa-lp')); });
+  inhalt.addEventListener('change', e => { if (PA.lageplanWahl) PA.lageplanWahl(e, b); });
   inhalt.addEventListener('change', e => {
     const el = e.target.closest('[data-f]'); if (!el) return;
     const k = el.dataset.f; let v = el.value;
