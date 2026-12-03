@@ -452,7 +452,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V21</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V22</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -554,7 +554,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V21';
+PA.VERSION = 'V22';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -5724,7 +5724,7 @@ PA.workflowDaten = b => {
     sap: s(d.sap), dauer: [d.vonDatum, d.vonZeit, d.bisDatum, d.bisZeit, d.dauerHinweis].map(s),
     breite: [d.spalteA, d.breiteB, d.spalteC, d.feldD, d.breiteE].map(s), maschinen: [d.anzahl, d.maschine, d.db].map(s),
     // über „T“ zu wählen (03.12.2026)
-    unternehmen: s(d.unternehmen), ueberwachung: s(d.ueberwachung)
+    unternehmen: s(d.unternehmen), ueberwachung: s(d.ueberwachung), firmen: s(d.firmen)
   };
 };
 PA.workflowText = b => KENNUNG + '\n' + JSON.stringify(PA.workflowDaten(b));

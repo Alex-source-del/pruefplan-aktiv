@@ -204,7 +204,23 @@
       if (!tabelle(14, d.dauer, '1.4 Dauer der Arbeiten')) selbst.push('1.4 Dauer der Arbeiten');
       if (!tabelle(115, d.breite, '1.5.1 Arbeitsbreite (Spalten A bis E)')) selbst.push('1.5.1 Arbeitsbreite (Spalten A bis E)');
       if (!tabelle(158, d.maschinen, 'ohne Warnanlage: Anzahl, Maschine, Störschallpegel')) selbst.push('ohne Warnanlage: Anzahl, Maschine, Störschallpegel');
-      if (d.beteiligt === 'ja') selbst.push('1.9 beteiligte Firmen');
+      // 1.9 (03.12.2026): alle Firmen in die erste Zeile, eine Firma je Zeile im Feld (so wie in der App)
+      if (d.beteiligt === 'ja') {
+        if (!tabelle(122, [d.firmen], '1.9 beteiligte Firmen')) selbst.push('1.9 beteiligte Firmen');
+        else {
+          // Häkchen „Im Abschnitt 1 berücksichtigt“ in derselben Zeile setzen (03.12.2026: die Firmen stehen in Abschnitt 1 mit drin)
+          // Im Workflow ist das ein Schalter „Nein/Ja“: das Kästchen dahinter ist versteckt, angeklickt wird der sichtbare Schalter
+          var vc = doc.getElementById('VC_122');
+          var cb = vc && Array.prototype.filter.call(vc.querySelectorAll('input[type=checkbox]'), function (x) { return !/^F_\d+_/.test(x.name || ''); })[0];
+          if (cb && !cb.checked) {
+            var ziel = sichtbar(cb) ? cb : [cb.closest('label'), cb.id && doc.querySelector('label[for="' + cb.id + '"]'), cb.nextElementSibling, cb.parentNode].filter(function (x) { return x && sichtbar(x); })[0];
+            if (ziel) ziel.click();
+            if (!cb.checked) { cb.checked = true; ['click', 'input', 'change'].forEach(function (t) { cb.dispatchEvent(new Event(t, {bubbles: true})); }); }
+          }
+          if (cb && cb.checked) { markiere(sichtbar(cb) ? cb : (cb.parentNode || cb)); gefuellt.push('1.9 „Im Abschnitt 1 berücksichtigt“: Ja'); }
+          else selbst.push('1.9: Schalter „Im Abschnitt 1 berücksichtigt“ auf Ja');
+        }
+      }
       // Zuständige Sicherungsüberwachung bleibt leer (03.12.2026): die kommt aus Abschnitt 2 (BzS), kein Pflichtfeld
       tWahl(15, d.unternehmen, 'Vorgeschlagenes Sicherungsunternehmen').then(function (a) {
       if (!a) selbst.push('Vorgeschlagenes Sicherungsunternehmen über „T“');
