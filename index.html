@@ -452,7 +452,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V28</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V29</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -555,7 +555,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V28';
+PA.VERSION = 'V29';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -4865,7 +4865,8 @@ PA.lageplanFuellen = async (slot, b) => {
     + '<p class="pa-leise">' + (d.lageXY && d.lageplan === gew.pfad ? 'Eingezeichnet. Sitzt es nicht, einfach woanders auf die Brücke tippen.' : 'Auf die Brücke tippen, dann wird die Arbeitsstelle eingezeichnet.') + '</p>';
   const rahmen = document.createElement('div'); rahmen.className = 'pa-lp-rahmen'; rahmen.appendChild(c); ziel.appendChild(rahmen);
   const kn = document.createElement('div'); kn.className = 'pa-sp-knoepfe';
-  kn.innerHTML = '<button type="button" class="gross" data-lp="speichern"' + (d.lageXY && d.lageplan === gew.pfad ? '' : ' disabled') + '>Für den Workflow speichern</button><button type="button" class="zweit" data-lp="einrichten">Ordner</button>';
+  kn.innerHTML = '<button type="button" class="gross" data-lp="speichern"' + (d.lageXY && d.lageplan === gew.pfad ? '' : ' disabled') + '>Für den Workflow speichern</button>'
+    + (d.lageplan || d.lageXY ? '<button type="button" class="zweit" data-lp="zurueck">Zurücksetzen</button>' : '') + '<button type="button" class="zweit" data-lp="einrichten">Ordner</button>';
   ziel.appendChild(kn);
   fertig();
   sucheAn(slot);
@@ -4901,6 +4902,8 @@ PA.lageplanKlick = async (ev, b, slot) => {
       + '<div class="pa-sp-knoepfe"><button type="button" class="zweit" data-lp="dazu">Weiteren Ordner wählen</button><button type="button" class="zweit" data-lp="neu">Noch mal suchen</button></div>';
     return true;
   }
+  // Zurücksetzen (03.12.2026): Auswahl und Einzeichnung am Bauwerk löschen, danach schlägt die App wieder selbst vor
+  if (k && k.dataset.lp === 'zurueck') { setze(b, {lageplan: '', lageXY: null, lageSeite: 1}); PA.toast('Lageplan zurückgesetzt'); return true; }
   if (k && k.dataset.lpSeite) { setze(b, {lageSeite: +k.dataset.lpSeite, lageXY: null}); return true; }
   if (k && k.dataset.lp === 'speichern') {
     const d = PA.siplaDaten(b), e = (await PA.lageplanIndex()).find(x => x.pfad === d.lageplan);
