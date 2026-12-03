@@ -452,7 +452,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V31</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V32</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -555,7 +555,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V31';
+PA.VERSION = 'V32';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -5046,11 +5046,11 @@ PA.lageplanFuellen = async (slot, b) => {
   // erst fertig bauen, dann auf einmal einsetzen (kein Flackern beim Neuzeichnen der Sipla-Seite)
   const t = document.createElement('div');
   const vorText = d.lageplan ? '' : wie === 'name' ? ', Vorschlag über den Namen'
-    : wie === 'km' && naechster ? ', nächster Bahnhof ' + naechster.kuerzel + (PA.betriebsstelleName(naechster.kuerzel) ? ' ' + PA.betriebsstelleName(naechster.kuerzel) : '') + ' (' + String(Math.round(naechster.abstand * 10) / 10).replace('.', ',') + ' km)' : '';
+    : wie === 'km' && naechster ? ', nächste Betriebsstelle ' + naechster.kuerzel + (PA.betriebsstelleName(naechster.kuerzel) ? ' ' + PA.betriebsstelleName(naechster.kuerzel) : '') + ' (' + String(Math.round(naechster.abstand * 10) / 10).replace('.', ',') + ' km)' : '';
   // Liste nur auf Wunsch („anderer Lageplan“), oder wenn die App keinen Plan weiß
   const zu = gew && !offen.has(b.id);
   t.innerHTML = (gew ? '<p class="pa-lp-kopf">Lageplan: <b>' + E(PA.lageplanText(gew)) + '</b> <button type="button" class="pa-sp-link" data-lp="andere">' + (zu ? 'anderer Lageplan' : 'Liste zuklappen') + '</button></p>' : '')
-    + '<div class="pa-sp-z pa-lp-wahlbox"' + (zu ? ' hidden' : '') + '><label>Lageplan (' + liste.length + ' zur Strecke ' + E(PA.streckeText(b.strecke)) + (kuerzel ? ', Bahnhof ' + E(kuerzel) : '') + E(vorText) + ')</label>'
+    + '<div class="pa-sp-z pa-lp-wahlbox"' + (zu ? ' hidden' : '') + '><label>Lageplan (' + liste.length + ' zur Strecke ' + E(PA.streckeText(b.strecke)) + (kuerzel ? ', Betriebsstelle ' + E(kuerzel) : '') + E(vorText) + ')</label>'
     + '<input class="feld pa-lp-such" type="search" autocomplete="off" placeholder="Suchen, z. B. Finken oder BFIH" style="margin-bottom:6px">'
     + '<select class="feld pa-lp-wahl"><option value="">Bitte wählen</option>' + liste.map(e => '<option value="' + E(e.pfad) + '"' + (gew && e.pfad === gew.pfad ? ' selected' : '') + '>' + E(PA.lageplanText(e)) + '</option>').join('') + '</select></div>'
     + '<div class="pa-lp-bild"></div>';
