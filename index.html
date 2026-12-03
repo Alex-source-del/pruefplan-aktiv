@@ -449,7 +449,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V16</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V17</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -551,7 +551,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V16';
+PA.VERSION = 'V17';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -6351,7 +6351,14 @@ function zeichneTag(){
     if (zab.value) d.ab = zab.value.slice(0,5); if (zan.value) d.an = zan.value.slice(0,5);
     if (zbab){ d.bueroAb = (zbab.value || '').slice(0,5); d.bueroAn = (zban.value || '').slice(0,5); }
   };
-  zab.onchange = merkeZeiten; zan.onchange = merkeZeiten;
+  // „ab“ geändert (03.12.2026): „an“ wandert um genauso viel mit, damit alle vier Zeiten (ab/an Wohnung, an/ab Bauwerk) zusammen rücken.
+  // „an“ allein ändern lässt „ab“ stehen. Gilt auch für „von“/„bis“ der Restarbeit nach der Nachtschicht.
+  zab.onchange = () => {
+    const alt = zuMin(d.ab), neu = zab.value ? zuMin(zab.value.slice(0,5)) : null;
+    if (d.ab && neu != null && zan.value && neu !== alt) zan.value = zuZeit(zuMin(zan.value.slice(0,5)) + neu - alt);
+    merkeZeiten();
+  };
+  zan.onchange = merkeZeiten;
   const zhin = document.getElementById('zhin'), zrueck = document.getElementById('zrueck');
   const fahrtFeld = (feld, k) => { if (feld) feld.oninput = () => {
     d[k] = feld.value.trim() === '' ? '' : Math.max(0, Math.round(+feld.value) || 0);
