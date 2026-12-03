@@ -452,7 +452,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V20</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V21</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -554,7 +554,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V20';
+PA.VERSION = 'V21';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -2102,7 +2102,7 @@ const tagDanach = iso => { const [j, m, d] = iso.split('-').map(Number); return 
 const isoVonDe = de => { const m = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(String(de || '')); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; };
 // Zeit zum Termin: {ganz:true, von:iso, bis:iso (Tag danach)} oder {von:iso, vonZeit:'HH:MM', bis:iso|'' , bisZeit:'HH:MM'|''}
 PA.einladungZeit = (b, t) => {
-  const hatZeit = /(?<![\d:])\d{1,2}:\d{2}(?![\d:])/.test(String(t.text || ''));
+  const hatZeit = !!(PA.zeitBereich ? (PA.zeitBereich(t.text) || PA.zeitBereich(t.umfeld)) : /(?<![\d:])\d{1,2}:\d{2}(?![\d:])/.test(String(t.text || '')));
   if (!hatZeit && !istBetra(t) && !istNacht(t)) return {ganz: true, von: t.iso, bis: tagDanach(t.iso)};
   // Uhrzeit wie beim Sipla lesen (ohne Uhrzeit dort: 22:00 bis 05:00 Uhr, bis zum nächsten Tag)
   const s = PA.siplaTermin ? PA.siplaTermin(b, t.iso) : {};
@@ -4716,19 +4716,39 @@ function stichworte(text){
 const DATUM = /(?<![\d./])(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})?(?!\d)/g;
 // Nacht von einem Tag auf den nächsten: „18/19.03“, „22/23.10.“, „13/14.04.26“. Termin ist der erste Tag (Abend), immer Nacht.
 const DATUM2 = /(?<![\d./])(\d{1,2})\/(\d{1,2})\.(\d{1,2})(?:\.(\d{4}|\d{2})?)?(?!\d|[.,:]\d)/g;
+// Zeiträume (03.12.2026): „24.05. - 25.05.2027“, „24.05.-25.05.“, „24.05.2027 bis 28.05.2027“, „24.-25.05.2027“.
+// Ein Termin am ersten Tag, mit Ende (ende). Fehlt beim ersten Tag das Jahr, gilt das des zweiten.
+const BEREICH = /(?<![\d./])(\d{1,2})\.(\d{1,2})\.?(\d{4}|\d{2})?\s*(?:-|–|—|bis)\s*(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})?(?!\d)/gi;
+const BEREICH2 = /(?<![\d./])(\d{1,2})\.?\s*(?:-|–|—|bis)\s*(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})?(?!\d|\s*(?:uhr|h\b))/gi;
 function datumeIn(seg, jahr){
   const l = []; let m;
   const jv = j => !j ? jahr : j.length === 2 ? 2000 + +j : +j;
+  const echt = (d, y, mo, t) => d.getFullYear() === y && d.getMonth() === mo - 1 && d.getDate() === t;
+  const frei = (a, z) => !l.some(x => a < x.z && z > x.a);
+  for (const [re, teile] of [[BEREICH, m => [+m[1], +m[2], m[3], +m[4], +m[5], m[6]]], [BEREICH2, m => [+m[1], +m[3], m[4], +m[2], +m[3], m[4]]]]) {
+    re.lastIndex = 0;
+    while ((m = re.exec(seg))) {
+      const [t1, m1, j1, t2, m2, j2] = teile(m), y2 = jv(j2);
+      let y1 = j1 ? jv(j1) : y2;
+      if (!j1 && (m1 > m2 || (m1 === m2 && t1 > t2))) y1 = y2 - 1;   // „30.12. - 02.01.2028“
+      const d1 = new Date(y1, m1 - 1, t1), d2 = new Date(y2, m2 - 1, t2);
+      if (!echt(d1, y1, m1, t1) || !echt(d2, y2, m2, t2) || d2 < d1 || d2 - d1 > 62 * 864e5) continue;
+      if (!frei(m.index, m.index + m[0].length)) continue;
+      l.push({d: d1, ende: d2, a: m.index, z: m.index + m[0].length, nacht: false});
+    }
+  }
   DATUM2.lastIndex = 0;
   while ((m = DATUM2.exec(seg))) {
     const t2 = +m[2], mo = +m[3], y = jv(m[4]), d2 = new Date(y, mo - 1, t2), d = new Date(y, mo - 1, t2 - 1);
     if (d2.getFullYear() !== y || d2.getMonth() !== mo - 1 || d2.getDate() !== t2 || d.getDate() !== +m[1]) continue;
+    if (!frei(m.index, m.index + m[0].length)) continue;
     l.push({d, a: m.index, z: m.index + m[0].length, nacht: true});
   }
   DATUM.lastIndex = 0;
   while ((m = DATUM.exec(seg))) {
     const t = +m[1], mo = +m[2], y = jv(m[3]), d = new Date(y, mo - 1, t);
     if (d.getFullYear() !== y || d.getMonth() !== mo - 1 || d.getDate() !== t) continue;
+    if (!frei(m.index, m.index + m[0].length)) continue;
     l.push({d, a: m.index, z: m.index + m[0].length, nacht: false});
   }
   return l.sort((p, q) => p.a - q.a);
@@ -4739,11 +4759,17 @@ PA.termine = (b, jahr) => {
   const kopfAlle = stichworte(String(b.bemT || '')), kopfStich = kopfAlle.filter(s => !s.nacht);
   // Überschrift mit genau einem Stichwort und ohne Nacht (z. B. „Betra“): gilt auch für „Nacht 20/21.05.“ im langen Text
   const kopfEins = !kopfAlle.some(s => s.nacht) && new Set(kopfStich.map(s => s.art)).size === 1 ? kopfStich[0].art : null;
+  // Überschrift nur „Nacht“ (03.12.2026): ein Datum im langen Text ist dann eine Nachtschicht, auch ohne Stichwort in der Zeile
+  const kopfNacht = kopfAlle.some(s => s.nacht);
   const aus = [], schon = new Set();
   // Überschrift: Abschnitte an Zeile, „;“, „|“ und „ · “. Langer Text: nur an Zeilen (eine Zeile je Termin, auch Tabellenzeilen mit „ · “).
   [['T', b.bemT, /\n|;|\||\s·\s/], ['L', b.bemL, /\n/]].forEach(([wo, text, trenner]) => {
-    for (const seg of String(text || '').split(trenner)) {
+    const segs = String(text || '').split(trenner), mitDatum = segs.map(x => datumeIn(x, jahr).length > 0);
+    segs.forEach((seg, si) => {
       const st = stichworte(seg), dl = datumeIn(seg, jahr);
+      // Umfeld (03.12.2026): Zeilen ohne Datum davor und danach gehören dazu (z. B. „22 Uhr - 5 Uhr“ in der nächsten Zeile)
+      let v = si, n = si; while (v > 0 && !mitDatum[v - 1]) v--; while (n < segs.length - 1 && !mitDatum[n + 1]) n++;
+      const umfeld = segs.slice(v, n + 1).join('\n').trim();
       const abstand = (s, x) => s.z <= x.a ? x.a - s.z : s.a >= x.z ? s.a - x.z : 0;
       // jedes Stichwort gehört zum nächsten Datum im Abschnitt
       const zuDatum = s => { let best = 0; dl.forEach((x, i) => { if (abstand(s, x) < abstand(s, dl[best])) best = i; }); return dl[best]; };
@@ -4753,6 +4779,8 @@ PA.termine = (b, jahr) => {
         const echt = st.filter(s => !s.nacht).sort((p, q) => abst(p) - abst(q));
         let art = echt.length ? echt[0].art : st.length || nacht ? 'Nachtschicht' : null;
         if (!art && wo === 'L' && kopfStich.length) art = kopfStich[0].art;
+        const nachtKopf = !art && wo === 'L' && kopfNacht;
+        if (nachtKopf) art = 'Nachtschicht';
         if (art === 'Nachtschicht' && !echt.length && wo === 'L' && kopfEins) art = kopfEins;
         if (!art) continue;
         const iso = PA.isoDatum(d), k = iso;   // ein Termin je Tag und Bauwerk (Überschrift zuerst)
@@ -4760,9 +4788,9 @@ PA.termine = (b, jahr) => {
         // alle Stichworte des Abschnitts zu diesem Datum (ohne Nacht), in der Reihenfolge im Text, z. B. ['Sperrung', 'Steiger']
         let arten = [...new Set(st.filter(s => !s.nacht && zuDatum(s) === dx).sort((p, q) => p.a - q.a).map(s => s.art))];
         if (!arten.length && art !== 'Nachtschicht') arten = [art];
-        aus.push({iso, art, arten, nacht: nacht || /nacht/i.test(seg), text: seg.trim()});
+        aus.push({iso, art, arten, nacht: nacht || nachtKopf || /nacht/i.test(seg), text: seg.trim(), umfeld, ende: dx.ende ? PA.isoDatum(dx.ende) : ''});
       }
-    }
+    });
   });
   return aus.sort((p, q) => p.iso < q.iso ? -1 : p.iso > q.iso ? 1 : 0);
 };
@@ -4823,6 +4851,23 @@ function balkenHtml(b){
   const teil = {gelb: '<span class="pa-bal-g" title="Sonderprüfung, Sperrung, Steiger, Betra, Hebebühne oder Boot"></span>', lila: '<span class="pa-bal-l" title="Nachtschicht"></span>'};
   return '<span class="pa-balken" aria-hidden="true">' + f.reihe.map(x => teil[x]).join('') + '</span>';
 }
+// ---------- Uhrzeiten in Bemerkungen (03.12.2026) ----------
+// Alle gängigen Schreibweisen: „22:00 bis 05:00 Uhr“, „22 Uhr - 5 Uhr“, „22-5 Uhr“, „22-05.00 Uhr“, „22.00 - 05.00“, „von 22 bis 5 Uhr“, „21h-4h“.
+// Ohne Doppelpunkt/Punkt muss „Uhr“ oder „h“ dabei sein (sonst wäre „Gleis 1-2“ eine Uhrzeit). Daten werden vorher ausgeblendet.
+// Ergebnis: {von:'HH:MM', bis:'HH:MM'} oder {von:'HH:MM', bis:''} oder null.
+const ZT = '(\\d{1,2})(?:\\s*[:.]\\s*(\\d{2}))?';
+const ZEIT2 = new RegExp('(?<![\\d:.,/])(?:von\\s+|ab\\s+)?' + ZT + '\\s*(uhr|h(?![a-zäöü]))?\\.?\\s*(?:-|–|—|bis)\\s*' + ZT + '\\s*(uhr|h(?![a-zäöü]))?(?![\\d:]|\\.\\d)', 'i');
+const ZEIT1 = /(?<![\d:.,/])(\d{1,2})(?:\s*[:.]\s*(\d{2})\s*(uhr|h(?![a-zäöü]))?|\s*(uhr|h(?![a-zäöü])))(?![\d:]|\.\d)/i;
+const uhrHm = (h, m) => { h = +h; m = m == null ? 0 : +m; if (h > 24 || m > 59 || (h === 24 && m)) return null; return PA.pad(h % 24) + ':' + PA.pad(m); };
+PA.zeitBereich = text => {
+  const t = String(text || '').replace(/\d{1,2}\/\d{1,2}\.\d{1,2}\.?(\d{4}|\d{2})?/g, s => ' '.repeat(s.length))
+    .replace(/\d{1,2}\.\d{1,2}\.(\d{4}|\d{2})?/g, s => ' '.repeat(s.length));
+  let m = ZEIT2.exec(t);
+  if (m && (m[2] != null || m[5] != null || m[3] || m[6])) { const v = uhrHm(m[1], m[2]), b = uhrHm(m[4], m[5]); if (v && b) return {von: v, bis: b}; }
+  m = ZEIT1.exec(t);
+  if (m) { const v = uhrHm(m[1], m[2]); if (v) return {von: v, bis: ''}; }
+  return null;
+};
 // Nächster Termin ab heute (oder ab abIso) im gewählten Jahr
 PA.naechster = (abIso, jahr) => {
   abIso = abIso || PA.heuteIso();
@@ -5264,8 +5309,7 @@ const E = PA.esc;
 // ---------- Feste Werte ----------
 const FEST = {
   cluster: 'Instandhaltungsmaßnahme der DB InfraGO AG',
-  firma: 'DB InfraGO AG - KIB (V.IW-O-I 11), Granitzstr. 55-56, 13189 Berlin',
-  mail: 'avi.kib_ihm_ost@deutschebahn.com',
+  firma: 'DB InfraGO AG - KIB (V.IW-O-I 11), Werkstättenweg 3, 14055 Berlin',   // wie im Workflow (03.12.2026)
   art: 'Feste Arbeitsstelle'
 };
 // Je Netz: Name im Portal, vorgeschlagenes Sicherungsunternehmen, zuständige Sicherungsüberwachung
@@ -5275,7 +5319,6 @@ const NETZ = {
   '163Q': {name: 'Berlin (163Q)', unternehmen: 'DB Fahrwegdienste GmbH - BSS Region Berlin (V.I-FW-O-B-BLN), Köpenicker Straße 30-31, 10179 Berlin',
            ueberwachung: 'PBVI • Planung Bauüberwachung Vermessung für Infrastruktur GmbH, Wolfener Straße 32-34, 12681 Berlin'}
 };
-PA.SIPLA_FEST = FEST;   // für workflow.js (E-Mail Adresse)
 const netzVon = b => { const n = String(b.netz || '').toUpperCase(); return NETZ[Object.keys(NETZ).find(k => n.includes(k))] || null; };
 
 // ---------- Muster je Gerät (aus zwei alten Siplas) ----------
@@ -5342,16 +5385,14 @@ PA.siplaTermin = (b, abIso) => {
   let t = null; try { t = PA.termine(b).find(x => x.iso >= abIso) || null; } catch(e){ t = null; }
   if (!t) return leer;
   const [j, mo, ta] = t.iso.split('-'), von = ta + '.' + mo + '.' + j, aus = Object.assign({}, leer, {vonDatum: von});
-  const text = String(t.text || ''), z2 = /(?<![\d:])(\d{1,2}):(\d{2})\s*(?:Uhr\s*)?(?:bis|-|–)\s*(\d{1,2}):(\d{2})(?![\d:])/i.exec(text);
-  const ok = (h, m) => +h < 24 && +m < 60;
-  if (z2 && ok(z2[1], z2[2]) && ok(z2[3], z2[4])) {
-    aus.vonZeit = PA.pad(+z2[1]) + ':' + z2[2]; aus.bisZeit = PA.pad(+z2[3]) + ':' + z2[4];
-    aus.bisDatum = aus.bisZeit <= aus.vonZeit ? naechsterTag(von) : von;
-  } else {
-    const z1 = /(?<![\d:])(\d{1,2}):(\d{2})(?![\d:])/.exec(text);
-    if (z1 && ok(z1[1], z1[2])) aus.vonZeit = PA.pad(+z1[1]) + ':' + z1[2];
-    else { aus.vonZeit = '22:00'; aus.bisZeit = '05:00'; aus.bisDatum = naechsterTag(von); }
-  }
+  // Uhrzeit in der Zeile oder in den Zeilen ohne Datum daneben (03.12.2026: alle gängigen Schreibweisen, PA.zeitBereich)
+  const z = PA.zeitBereich(t.text) || PA.zeitBereich(t.umfeld);
+  const ende = t.ende ? t.ende.split('-').reverse().join('.') : '';
+  if (z && z.bis) {
+    aus.vonZeit = z.von; aus.bisZeit = z.bis;
+    aus.bisDatum = ende && ende !== von ? ende : aus.bisZeit <= aus.vonZeit ? naechsterTag(von) : von;
+  } else if (z) aus.vonZeit = z.von;
+  else { aus.vonZeit = '22:00'; aus.bisZeit = '05:00'; aus.bisDatum = ende && ende !== von ? ende : naechsterTag(von); }
   return aus;
 };
 
@@ -5363,7 +5404,7 @@ function grund(b){
   return {
     netz: n ? n.name : '', shareplan: 'CS-', sap: PA.siplaSap(b.ih), projekt: '',
     beschreibung: 'Brückenprüfung ' + String(b.name || '').trim(),
-    lage: '', betriebsstelle: PA.siplaBetriebsstelle(b && b.tp), vzg: '', gleis: '', vonKm: '', bisKm: '',
+    lage: '', betriebsstelle: PA.siplaBetriebsstelle(b && b.tp), vzg: b && b.strecke ? PA.streckeText(b.strecke) : '',   // VzG = Strecke des Bauwerks (03.12.2026) gleis: '', vonKm: '', bisKm: '',
     vonDatum: tr.vonDatum, vonZeit: tr.vonZeit, bisDatum: tr.bisDatum, bisZeit: tr.bisZeit, dauerHinweis: 'durchgehend',
     nachbargleis: '', arbeitsgleis: '',
     geraet: '', beschaeftigte: '', spalteA: '', breiteB: '', spalteC: '', feldD: '', breiteE: '',
@@ -5546,7 +5587,7 @@ function seiteHtml(b){
       + (PA.workflowKopieren ? '<button type="button" class="zweit" data-a="workflow">Für Workflow kopieren</button>' : '') + '</div>'
     + (PA.workflowEinrichten ? '<div class="pa-leise">Im SiPla Workflow mit dem Lesezeichen „Sipla füllen“ eintragen. <button type="button" class="pa-sp-link" data-a="lesezeichen">Lesezeichen einrichten</button></div>' : '')
     + '<h3>Kopf</h3>' + fest('Zuständiges AIM Netz', d.netz, 'netz') + fest('Maßnahmencluster', FEST.cluster) + feld('shareplan') + feld('sap', {lab: 'SAP-Auftragsnummer (aus der IH)', zahl: true})
-    + '<h3>1.1 Ausführendes Unternehmen</h3>' + fest('Firma und Anschrift', FEST.firma) + fest('E-Mail Adresse', FEST.mail, 'mailFest') + feld('projekt')
+    + '<h3>1.1 Ausführendes Unternehmen</h3>' + fest('Firma und Anschrift', FEST.firma) + fest('E-Mail Adresse', d.email, 'email') + feld('projekt')
     + '<h3>1.2 Art der Arbeiten</h3>' + feld('beschreibung', {lang: true})
     + '<h3>1.3 Lage der Arbeitsstelle</h3>' + '<div class="pa-sp-z"><label>Auswahl Freie Strecke / Bahnhof</label>' + wahl('lage', [['Bahnhof', 'Bahnhof'], ['Freie Strecke', 'Freie Strecke']]) + '</div>'
     + (d.lage === 'Freie Strecke' ? feld('vzg', {ph: 'VzG-Strecke 6006'}) + feld('gleis', {lang: true, lab: 'Gleis (v./n. Bf.) / Weiche / Signal'}) : feld('betriebsstelle') + feld('gleis', {lang: true, lab: 'Gleis(e) / Weiche(n) / Signal(e) Nr.'}))
@@ -5571,8 +5612,8 @@ function seiteHtml(b){
     + '<div class="unten"><button type="button" class="gross" data-a="zu">Zurück</button></div>';
   return h;
 }
-const MAIL_FEST = FEST.mail;
-function wertFuer(b, k){ const d = PA.siplaDaten(b); if (k === 'mailFest') return MAIL_FEST; return String(d[k] == null ? '' : d[k]); }
+// E-Mail Adresse unter 1.1 (03.12.2026): seine eigene, wie unten beim Ansprechpartner (er reicht ein), nicht mehr die Sammeladresse
+function wertFuer(b, k){ const d = PA.siplaDaten(b); return String(d[k] == null ? '' : d[k]); }
 
 PA.siplaOeffnen = b => {
   if (!b) return;
@@ -5620,7 +5661,7 @@ PA.siplaOeffnen = b => {
     if (k.dataset.geraet) { PA.siplaGeraet(b, k.dataset.geraet); return; }
     if (k.dataset.w) { const d = PA.siplaDaten(b), aend = {[k.dataset.w]: k.dataset.v}; const gelb = Object.assign({}, d.gelb); delete gelb[k.dataset.w]; aend.gelb = gelb;
       // Zurück auf Bahnhof: ist die Betriebsstelle leer, kommt der Vorschlag aus dem TP wieder (03.12.2026)
-      if (k.dataset.w === 'lage') { if (k.dataset.v === 'Bahnhof') { aend.vzg = ''; if (!String(d.betriebsstelle || '').trim()) aend.betriebsstelle = PA.siplaBetriebsstelle(b.tp); } else aend.betriebsstelle = ''; }
+      if (k.dataset.w === 'lage') { if (k.dataset.v === 'Bahnhof') { aend.vzg = ''; if (!String(d.betriebsstelle || '').trim()) aend.betriebsstelle = PA.siplaBetriebsstelle(b.tp); } else { aend.betriebsstelle = ''; if (!String(d.vzg || '').trim() && b.strecke) aend.vzg = PA.streckeText(b.strecke); } }
       speichere(b, aend); return; }
     const a = k.dataset.a;
     if (a === 'anfrage') PA.kopiere(PA.siplaAnfrage(b), k);
@@ -5675,10 +5716,15 @@ PA.workflowDaten = b => {
   const bahnhof = d.lage === 'Bahnhof';
   return {
     bauwerk: s(b.name), netz: s(d.netz), shareplan: s(d.shareplan) === 'CS-' ? '' : s(d.shareplan),
-    mail: s(PA.SIPLA_FEST && PA.SIPLA_FEST.mail), projekt: s(d.projekt), beschreibung: s(d.beschreibung),
+    mail: s(d.email), projekt: s(d.projekt), beschreibung: s(d.beschreibung),
     lage: s(d.lage), ort: bahnhof ? s(d.betriebsstelle) : s(d.vzg), gleis: s(d.gleis), vonKm: s(d.vonKm), bisKm: s(d.bisKm),
     beschaeftigte: s(d.beschaeftigte), weg: s(d.weg), weitere: s(d.weitere),
-    absperr: s(d.absperr), absperrText: s(d.absperrText), beteiligt: s(d.beteiligt)
+    absperr: s(d.absperr), absperrText: s(d.absperrText), beteiligt: s(d.beteiligt),
+    // Tabellen (03.12.2026): je eine Zeile, Spalten in der Reihenfolge des Workflows
+    sap: s(d.sap), dauer: [d.vonDatum, d.vonZeit, d.bisDatum, d.bisZeit, d.dauerHinweis].map(s),
+    breite: [d.spalteA, d.breiteB, d.spalteC, d.feldD, d.breiteE].map(s), maschinen: [d.anzahl, d.maschine, d.db].map(s),
+    // über „T“ zu wählen (03.12.2026)
+    unternehmen: s(d.unternehmen), ueberwachung: s(d.ueberwachung)
   };
 };
 PA.workflowText = b => KENNUNG + '\n' + JSON.stringify(PA.workflowDaten(b));
@@ -5695,126 +5741,12 @@ PA.workflowKopieren = (b, knopf) => {
 };
 
 // ---------- Das Lesezeichen ----------
-// Läuft NICHT in der App, sondern auf der Workflow-Seite. Darf deshalb nichts von außen benutzen (alles steht in der Funktion).
-function siplaFuellen(){
-  var KENNUNG = 'PA-SIPLA-WORKFLOW 1';
-  var gefuellt = [], gelassen = [], fehlt = [];
-  function suche(w){
-    try { if (w.document.querySelector('[name="F_36_Value"]')) return w.document; } catch (e) {}
-    try { for (var i = 0; i < w.frames.length; i++) { var r = suche(w.frames[i]); if (r) return r; } } catch (e) {}
-    return null;
-  }
-  var doc = suche(window.top) || suche(window);
-  if (!doc) { alert('Sipla füllen: Kein Sipla-Formular gefunden.\nBitte im Workflow zuerst „Neuer Abschnitt 1“ (V10) öffnen.'); return; }
-  var norm = function (t) { return String(t || '').replace(/\*/g, '').replace(/\s+/g, '').toLowerCase(); };
-  var sichtbar = function (el) { return !!(el && el.getClientRects().length); };
-  var markiere = function (el) { if (!el) return; el.style.outline = '3px solid #2e7d32'; el.style.backgroundColor = '#e8f5e9'; };
-  var feuer = function (el) { ['input', 'change', 'blur'].forEach(function (t) { el.dispatchEvent(new Event(t, {bubbles: true})); }); };
-  var feld = function (n) { return doc.getElementById('V_' + n) || doc.querySelector('[name="F_' + n + '_Text"]'); };
-  // Feld über die angezeigte Beschriftung (der Workflow setzt sie erst nach der Auswahl Freie Strecke / Bahnhof)
-  var perText = function (texte) {
-    var soll = texte.map(norm), z = doc.querySelectorAll('td, span, label, div');
-    for (var i = 0; i < z.length; i++) {
-      if (z[i].children.length > 2 || soll.indexOf(norm(z[i].textContent)) < 0 || !sichtbar(z[i])) continue;
-      var tr = z[i].closest('tr'); if (!tr) continue;
-      var el = Array.prototype.filter.call(tr.querySelectorAll('input[type=text], input:not([type]), textarea'), sichtbar)[0];
-      if (el) return el;
-    }
-    return null;
-  };
-  // leer: was der Workflow selbst vorträgt, gilt als leer (SharePlan „CS-“)
-  var text = function (el, wert, name, leer) {
-    wert = String(wert || '').trim(); if (!wert) return;
-    if (!el || !sichtbar(el)) { fehlt.push(name); return; }
-    var alt = String(el.value || '').trim(); if (leer && leer.indexOf(alt) >= 0 && alt !== wert) alt = '';
-    if (alt && alt !== wert) { gelassen.push(name); return; }
-    if (alt !== wert) { el.value = wert; feuer(el); }
-    markiere(el); gefuellt.push(name);
-  };
-  var auswahl = function (el, wert, name) {
-    wert = String(wert || '').trim(); if (!wert) return;
-    if (!el) { fehlt.push(name); return; }
-    var o = Array.prototype.filter.call(el.options, function (x) { return norm(x.text) === norm(wert) || x.value === wert; })[0];
-    if (!o) { fehlt.push(name); return; }
-    if (el.value && el.value !== o.value) { gelassen.push(name); return; }
-    if (el.value !== o.value) { el.value = o.value; feuer(el); }
-    markiere(el); gefuellt.push(name);
-  };
-  // Beschriftung eines Knopfs: umschließendes <label>, <label for>, sonst der Text direkt danach
-  var knopfText = function (r) {
-    var l = r.closest('label') || (r.id && doc.querySelector('label[for="' + r.id + '"]'));
-    if (l) return norm(l.textContent);
-    for (var n = r.nextSibling, i = 0; n && i < 3; n = n.nextSibling, i++) { var t = norm(n.textContent); if (t) return t; }
-    return '';
-  };
-  // immer: der Workflow wählt hier selbst schon etwas vor (1.9 „nicht zutreffend“), das darf überschrieben werden
-  var rund = function (n, wahl, name, immer) {
-    var alle = doc.querySelectorAll('input[type=radio][name="F_' + n + '_Value"]');
-    var r = Array.prototype.filter.call(alle, function (x) { return knopfText(x) === norm(wahl); })[0];
-    if (!r) { fehlt.push(name); return; }
-    var an = Array.prototype.filter.call(alle, function (x) { return x.checked; })[0];
-    if (an && an !== r && !immer) { gelassen.push(name); return; }
-    if (!r.checked) { if (r.disabled) { fehlt.push(name); return; } r.click(); }
-    markiere(r.closest('label') || r); gefuellt.push(name);
-  };
-  var haken = function (c, name) {
-    if (!c) { fehlt.push(name); return; }
-    if (!c.checked) { if (c.disabled) { fehlt.push(name); return; } c.click(); }
-    markiere(c.closest('label') || c); gefuellt.push(name);
-  };
-  var hakenNr = function (n, name) { haken(doc.querySelector('input[type=checkbox][name="F_' + n + '_Value"][value="1"]'), name); };
-  var hakenText = function (t, name) {
-    var c = Array.prototype.filter.call(doc.querySelectorAll('input[type=checkbox]'), function (x) { return knopfText(x) === norm(t); })[0];
-    haken(c, name);
-  };
-  var los = function (roh) {
-    var i = String(roh || '').indexOf(KENNUNG), d;
-    if (i < 0) { alert('Sipla füllen: In der Zwischenablage sind keine Sipla-Daten.\nIn PRÜFPLAN AKTIV beim Bauwerk auf der Sipla-Seite „Für Workflow kopieren“ tippen, dann noch mal.'); return; }
-    try { d = JSON.parse(String(roh).slice(i + KENNUNG.length)); } catch (e) { alert('Sipla füllen: Die Daten sind unvollständig. Bitte in der App noch mal „Für Workflow kopieren“.'); return; }
-    // Erst Auswahl und Knöpfe (danach zeigt der Workflow die passenden Felder), dann die Texte
-    auswahl(feld(36), d.netz, 'Zuständiges AIM Netz');
-    rund(194, 'Instandhaltungsmaßnahme der DB InfraGO AG', 'Maßnahmencluster');
-    auswahl(feld(3), d.lage, 'Auswahl Freie Strecke / Bahnhof');
-    rund(111, 'Feste Arbeitsstelle', 'Art der Arbeitsstelle');
-    hakenText('Arbeitsgleis gesperrt', 'Räumzeit: Arbeitsgleis gesperrt');
-    hakenNr(151, 'mit Warnanlage: nicht zutreffend');
-    hakenNr(154, 'Maximale Entfaltungslänge: nicht zutreffend');
-    hakenNr(152, 'Anzahl weiterer Seitenläufer: nicht zutreffend');
-    if (d.absperr === 'ja' || d.absperr === 'nein') rund(18, d.absperr === 'ja' ? 'Ja' : 'Nein', '1.8 Absperrposten');
-    if (d.beteiligt === 'ja' || d.beteiligt === 'nein') rund(121, d.beteiligt === 'ja' ? 'zutreffend' : 'nicht zutreffend', '1.9 Weitere beteiligte Unternehmen', true);
-    rund(170, 'nicht zutreffend', '1.10 Mindestdauer von Sperrpausen');
-    rund(171, 'Nein', '1.11 ATWS-Ketten');
-    setTimeout(function () {
-      text(feld(195), d.shareplan, 'SharePlan ID', ['CS-']);
-      // „Arbeitsgleis gesperrt“ löscht im Workflow die Vorwahl „nein“ beim Nachbargleis: wieder „nein“ (wie in der App)
-      rund(116, 'nein', 'Arbeiten im Nachbargleis');
-      text(feld(101), d.mail, 'E-Mail Adresse');
-      text(feld(37), d.projekt, 'Projektname');
-      text(feld(2), d.beschreibung, 'Beschreibung');
-      if (d.lage === 'Bahnhof') text(perText(['Betriebsstelle']), d.ort, 'Betriebsstelle');
-      else if (d.lage) text(perText(['VzG-Strecken Nr.']), d.ort, 'VzG-Strecken Nr.');
-      text(perText(['Gleis (v./n. Bf.) / Weiche / Signal', 'Gleis(e)/Weiche(n)/Signal(e) Nr.']), d.gleis, 'Gleis / Weiche / Signal');
-      text(perText(['von km']), d.vonKm, 'von km');
-      text(perText(['bis km']), d.bisKm, 'bis km');
-      text(feld(6), d.beschaeftigte, 'Gleichzeitig anwesende Beschäftigte');
-      text(feld(16), d.weg, '1.6 Wege');
-      text(feld(17), d.weitere, '1.7 Weitere Angaben');
-      if (d.absperr === 'ja') text(feld(120), d.absperrText, '1.8 Begründung');
-      var selbst = ['SAP-Auftragsnummer', '1.4 Dauer der Arbeiten', '1.5.1 Arbeitsbreite (Spalten A bis E)', 'ohne Warnanlage: Anzahl, Maschine, Störschallpegel',
-        'Sicherungsunternehmen und Sicherungsüberwachung über „T“', 'Lageplan unter der Büroklammer'];
-      if (d.beteiligt === 'ja') selbst.splice(4, 0, '1.9 beteiligte Firmen');
-      alert('Sipla füllen' + (d.bauwerk ? ': ' + d.bauwerk : '') + '\n\n' + gefuellt.length + ' Felder ausgefüllt (grün umrandet).'
-        + (gelassen.length ? '\n\nNicht geändert, da stand schon etwas anderes drin:\n- ' + gelassen.join('\n- ') : '')
-        + (fehlt.length ? '\n\nNicht gefunden:\n- ' + fehlt.join('\n- ') : '')
-        + '\n\nBitte selbst eintragen:\n- ' + selbst.join('\n- ')
-        + '\n\nAbgesendet wurde nichts. Bitte alles prüfen.');
-    }, 500);
-  };
-  // Immer über das Einfüge-Kästchen (03.12.2026): das direkte Lesen der Zwischenablage klappte im Workflow nicht zuverlässig
-  var t = prompt('Sipla füllen: Daten aus PRÜFPLAN AKTIV hier einfügen (Strg+V, am Tablet lange tippen und Einfügen), dann OK:', '');
-  if (t) los(t);
-}
-PA.workflowLesezeichen = () => 'javascript:' + encodeURIComponent('(' + siplaFuellen.toString() + ')();void 0');
+// Im Lesezeichen steht nur ein kurzer Lader. Er holt sipla-fuellen.js (liegt im Netz neben der App) bei jedem Klick frisch,
+// so kommen Verbesserungen von allein an. Über die eigene Seite, wenn die App über den Link läuft, sonst über die feste Adresse.
+const SEITE = 'https://alex-source-del.github.io/pruefplan-aktiv/';
+PA.workflowSkriptAdresse = () => (location.protocol === 'https:' ? new URL('./', location.href).href : SEITE) + 'sipla-fuellen.js';
+PA.workflowLesezeichen = () => 'javascript:' + encodeURIComponent("(function(){var s=document.createElement('script');s.src=" + JSON.stringify(PA.workflowSkriptAdresse()).replace(/"/g, "'")
+  + "+'?t='+Date.now();s.charset='utf-8';s.onerror=function(){alert('Sipla füllen: Keine Verbindung zur PRÜFPLAN-Seite. Bitte Netz prüfen und noch mal.')};(document.body||document.documentElement).appendChild(s)})();void 0");
 
 // ---------- Lesezeichen einrichten (einmal je Gerät) ----------
 PA.workflowEinrichten = () => {
