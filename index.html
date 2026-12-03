@@ -452,7 +452,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V22</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V23</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -554,7 +554,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V22';
+PA.VERSION = 'V23';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -800,59 +800,66 @@ PA.herunterladen = (bytes, name, typ) => {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
 };
-// Listen-Ordner (02.12.2026): Formulare, SAP-Liste und Excel landen in einem fest gewählten Ordner (z. B. „Listen Aktiv“ auf dem Desktop).
-// Einmal wählen, danach ohne Frage. Geht das Gerät nicht mit Ordnern um, wird wie bisher heruntergeladen.
-let listenWarten = null, listenGriff = null;   // Griff auch im Speicher halten (spart das Nachlesen)
-async function listenRecht(h){
+// Feste Ordner (02.12.2026 Listen, 03.12.2026 Sipla): einmal wählen, danach ohne Frage. Geht das Gerät nicht mit Ordnern um, wird wie bisher heruntergeladen.
+// „Listen Aktiv“: alles aus dem Prüfplan (Formulare, SAP-Liste, Excel, Einladung). „Sipla“: die Mails zum Sipla (VRAO, fertiger Sipla).
+async function ordnerRecht(h){
   try { if (await h.queryPermission({mode: 'readwrite'}) === 'granted') return true; } catch(e){}
   return false;
 }
-function listenFenster(h){
-  // Fenster mit Knopf: der Klick erlaubt dem Browser, nach dem Ordner bzw. dem Zugriff zu fragen
-  return new Promise(ok => {
-    const f = PA.fenster('Ordner für Listen', '<p style="font-size:16px">' + (h
-        ? 'Darf die App wieder in den Ordner „' + PA.esc(h.name) + '“ speichern?'
-        : 'Wohin sollen Formulare, SAP-Liste und Excel? Einmal einen Ordner wählen, zum Beispiel „Listen Aktiv“ auf dem Desktop. Danach landen alle Listen dort.') + '</p>'
-      + '<div class="unten"><button type="button" class="zweit pa-lo-nein">Herunterladen</button><button type="button" class="gross pa-lo-ja">' + (h ? 'Zugriff erlauben' : 'Ordner wählen') + '</button></div>'
-      + (h ? '<button type="button" class="zweit pa-lo-anders" style="width:100%;margin-top:10px">Anderen Ordner wählen</button>' : ''), {zu: () => ok(null)});
+function ordnerDienst(c){
+  let warten = null, griff = null;   // Griff auch im Speicher halten (spart das Nachlesen)
+  const fenster = h => new Promise(ok => {
+    // Fenster mit Knopf: der Klick erlaubt dem Browser, nach dem Ordner bzw. dem Zugriff zu fragen
+    const f = PA.fenster(c.titel, '<p style="font-size:16px">' + (h ? 'Darf die App wieder in den Ordner „' + PA.esc(h.name) + '“ speichern?' : c.frage) + '</p>'
+      + '<div class="unten"><button type="button" class="zweit ' + c.kl + '-nein">Herunterladen</button><button type="button" class="gross ' + c.kl + '-ja">' + (h ? 'Zugriff erlauben' : 'Ordner wählen') + '</button></div>'
+      + (h ? '<button type="button" class="zweit ' + c.kl + '-anders" style="width:100%;margin-top:10px">Anderen Ordner wählen</button>' : ''), {zu: () => ok(null)});
     const waehlen = async () => {
       try {
-        const n = await window.showDirectoryPicker({id: 'listen', mode: 'readwrite', startIn: 'desktop'});
-        await PA.idbSchreiben('listenOrdner', n); f.parentNode.remove(); ok(n);
-      } catch(e){ if (!(e && e.name === 'AbortError')) PA.toast('Dieser Ordner geht nicht. Bitte einen eigenen Ordner wählen, z. B. „Listen Aktiv“.'); }
+        const n = await window.showDirectoryPicker({id: c.id, mode: 'readwrite', startIn: 'desktop'});
+        await PA.idbSchreiben(c.schluessel, n); f.parentNode.remove(); ok(n);
+      } catch(e){ if (!(e && e.name === 'AbortError')) PA.toast('Dieser Ordner geht nicht. Bitte einen eigenen Ordner wählen, z. B. „' + c.beispiel + '“.'); }
     };
-    f.querySelector('.pa-lo-nein').onclick = () => { f.parentNode.remove(); ok(null); };
-    f.querySelector('.pa-lo-ja').onclick = async () => {
+    f.querySelector('.' + c.kl + '-nein').onclick = () => { f.parentNode.remove(); ok(null); };
+    f.querySelector('.' + c.kl + '-ja').onclick = async () => {
       if (!h) return waehlen();
       try { if (await h.requestPermission({mode: 'readwrite'}) === 'granted') { f.parentNode.remove(); ok(h); return; } } catch(e){}
       waehlen();
     };
-    const an = f.querySelector('.pa-lo-anders'); if (an) an.onclick = waehlen;
+    const an = f.querySelector('.' + c.kl + '-anders'); if (an) an.onclick = waehlen;
   });
+  const holen = async () => {
+    if (!PA.kann.ordner || window.__paNurDownload) return null;   // __paNurDownload nur für die Prüfstände
+    if (warten) return warten;
+    warten = (async () => {
+      const h = griff || await PA.idbLesen(c.schluessel);
+      if (h && await ordnerRecht(h)) return (griff = h);
+      return (griff = await fenster(h));
+    })();
+    try { return await warten; } finally { setTimeout(() => { warten = null; }, 0); }
+  };
+  const speichern = async (bytes, name, typ) => {
+    const h = await holen();
+    if (h) {
+      try {
+        const d = await h.getFileHandle(name, {create: true}), w = await d.createWritable();
+        await w.write(bytes instanceof Blob ? bytes : new Blob([bytes], {type: typ || 'application/octet-stream'})); await w.close();
+        PA.toast('Gespeichert in „' + h.name + '“: ' + name);
+        return 'ordner';
+      } catch(e){ griff = null; await PA.idbSchreiben(c.schluessel, null); PA.toast('Ordner ging nicht, Datei wird heruntergeladen'); }
+    }
+    PA.herunterladen(bytes, name, typ);
+    return 'download';
+  };
+  return {holen, speichern};
 }
-PA.listenOrdner = async () => {
-  if (!PA.kann.ordner || window.__paNurDownload) return null;   // __paNurDownload nur für die Prüfstände
-  if (listenWarten) return listenWarten;
-  listenWarten = (async () => {
-    const h = listenGriff || await PA.idbLesen('listenOrdner');
-    if (h && await listenRecht(h)) return (listenGriff = h);
-    return (listenGriff = await listenFenster(h));
-  })();
-  try { return await listenWarten; } finally { setTimeout(() => { listenWarten = null; }, 0); }
-};
-PA.speichereDatei = async (bytes, name, typ) => {
-  const h = await PA.listenOrdner();
-  if (h) {
-    try {
-      const d = await h.getFileHandle(name, {create: true}), w = await d.createWritable();
-      await w.write(bytes instanceof Blob ? bytes : new Blob([bytes], {type: typ || 'application/octet-stream'})); await w.close();
-      PA.toast('Gespeichert in „' + h.name + '“: ' + name);
-      return 'ordner';
-    } catch(e){ listenGriff = null; await PA.idbSchreiben('listenOrdner', null); PA.toast('Ordner ging nicht, Datei wird heruntergeladen'); }
-  }
-  PA.herunterladen(bytes, name, typ);
-  return 'download';
-};
+const LISTEN = ordnerDienst({schluessel: 'listenOrdner', id: 'listen', kl: 'pa-lo', titel: 'Ordner für Listen', beispiel: 'Listen Aktiv',
+  frage: 'Wohin sollen Formulare, SAP-Liste und Excel? Einmal einen Ordner wählen, zum Beispiel „Listen Aktiv“ auf dem Desktop. Danach landen alle Listen dort.'});
+PA.listenOrdner = LISTEN.holen;
+PA.speichereDatei = LISTEN.speichern;
+const SIPLA_ORDNER = ordnerDienst({schluessel: 'siplaOrdner', id: 'sipla', kl: 'pa-so', titel: 'Ordner für Sipla-Mails', beispiel: 'Sipla',
+  frage: 'Wohin sollen die Mails zum Sipla (VRAO und fertiger Sipla)? Einmal einen Ordner wählen, zum Beispiel „Sipla“ auf dem Desktop. Danach landen diese Mails dort.'});
+PA.siplaOrdner = SIPLA_ORDNER.holen;
+PA.speichereDateiSipla = SIPLA_ORDNER.speichern;
 // Datei(en) wählen. Gibt Promise<File[]>.
 PA.waehleDateien = (accept, mehrere) => new Promise(ok => {
   const i = document.createElement('input'); i.type = 'file'; if (accept) i.accept = accept; if (mehrere) i.multiple = true;
@@ -1487,7 +1494,7 @@ zeigeStatus();
 // VRAO (verkehrsrechtliche Anordnung zur Straßensperrung, bei der Bemerkung) und fertiger Sipla. Intern heißt die Art „anordnung“. Liegt auf dem Gerät (IndexedDB) und verschlüsselt im Fach (abgleich.js).
 // Liste am Bauwerk: b.anh = [{id, art:'anordnung'|'sipla', name, gr (Bytes), d (ms), t (ms), x (gelöscht)}]
 // Fertigen Sipla anhängen = Sipla fertig (das Zeichen in der Liste verschwindet).
-// Teilen: Tablet über das Teilen des Geräts (PDF als Datei), Laptop als fertige Mail (.eml) im Listen-Ordner.
+// Teilen: Tablet über das Teilen des Geräts (PDF als Datei), Laptop als fertige Mail (.eml) im Ordner „Sipla“ (eigener fester Ordner, wie „Listen Aktiv“).
 (function(){
 'use strict';
 const PA = window.PA;
@@ -1598,7 +1605,7 @@ PA.anhTeilen = async (b, id) => {
     }
   }
   const eml = dateiName(PA.ANH_ARTEN[e.art] + ' ' + (b.name || 'Bauwerk')) + '.eml';
-  await PA.speichereDatei(new TextEncoder().encode(PA.anhEml(b, e, u8)), eml, 'message/rfc822');
+  await PA.speichereDateiSipla(new TextEncoder().encode(PA.anhEml(b, e, u8)), eml, 'message/rfc822');   // in den Ordner „Sipla“ (03.12.2026)
   return 'eml';
 };
 
