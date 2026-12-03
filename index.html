@@ -452,7 +452,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V30</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V31</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -555,7 +555,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V30';
+PA.VERSION = 'V31';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -4705,7 +4705,9 @@ PA.on('start', () => Promise.resolve(PA.bereit).then(PA.korrekturen));
 //   Cottbus: Ordner je Strecke („6153 Berlin - Frankfurt (Oder) - Guben“), darin Bilder je Bahnhof („01 BERK.png“).
 //   Berlin:  Ordner je Netzbezirk („3Q1 - Netzbezirk Grunewald“), darin meist PDFs mit Strecke und Kürzel im Namen („6109 6118 BCHB.pdf“).
 // Er wählt einmal die Ordner (mehrere möglich). Die App sucht die Lagepläne zur Strecke (bei Berlin im Ordner des Netzbezirks) und schlägt vor:
-// Bahnhof des Bauwerks (Kürzel), sonst der nächste Bahnhof nach km (Infrastrukturregister), sonst über den Ortsnamen. Sonst Liste mit Suchfeld. Ein Tipp auf die Brücke zeichnet
+// Bahnhof des Bauwerks (Kürzel), sonst der nächste Bahnhof nach km (Infrastrukturregister), sonst über den Ortsnamen.
+// Automatisch: Die App liest die km-Zahlen in den Plänen der nahen Bahnhöfe. Der Plan, auf dem der km der Brücke liegt, wird gezeigt und die Arbeitsstelle
+// gleich eingezeichnet. Keine Liste, nur der Link „anderer Lageplan“ (Liste mit Suchfeld). Ein Tipp auf die Brücke zeichnet
 // rotes Kästchen, Pfeil und „ARBEITSSTELLE“ ein. „Für den Workflow speichern“ legt das Bild in den Ordner „Sipla“.
 // Gemerkt wird am Bauwerk (b.sipla): lageplan (Pfad im Ordner), lageXY ({x, y} von 0 bis 1), lageSeite (bei PDFs).
 (function(){
@@ -4857,6 +4859,95 @@ PA.lageplanLaden = async (e, seite) => {
   const r = {bild, seiten}; cache.set(k, r); return r;
 };
 
+// ---------- Automatisch (03.12.2026): km-Zahlen im Plan lesen, die Brücke dort einzeichnen ----------
+// Die km stehen an Signalen und Weichen, meist hochkant („70,688“). Die App dreht das Bild, liest mit der Texterkennung (ohne Netz)
+// und merkt sich je Zahl die Stelle im Plan. Die Pläne sind Skizzen, nicht maßstäblich: zwischen zwei Nachbarzahlen wird gerade verteilt.
+const KMZAHL = /^[(\[]?(\d{1,3})[,.](\d{3})[)\]]?[.,;:]?$/;
+const kmCache = new Map();   // pfad|seite -> [{km, x, y}] in Bildpunkten
+PA.lageplanKmAusTsv = (tsv, g, dreh, w, h) => {
+  const aus = [];
+  for (const z of String(tsv || '').split('\n')) {
+    const s = z.split('\t'); if (s.length < 12 || s[0] !== '5') continue;
+    const m = KMZAHL.exec(s.slice(11).join('').trim()); if (!m) continue;
+    const cx = (+s[6] + +s[8] / 2) / g, cy = (+s[7] + +s[9] / 2) / g;
+    // zurück in den ungedrehten Plan
+    const x = dreh === 1 ? cy : dreh === -1 ? w - cy : cx, y = dreh === 1 ? h - cx : dreh === -1 ? cx : cy;
+    aus.push({km: +m[1] + +m[2] / 1000, x, y, dreh});
+  }
+  return aus;
+};
+PA.lageplanKmLesen = async (e, seite) => {
+  const k = e.pfad + '|' + (seite || 1); if (kmCache.has(k)) return kmCache.get(k);
+  const {bild} = await PA.lageplanLaden(e, seite);
+  const f = Math.min(1, 3000 / Math.max(bild.width, bild.height)), w = Math.round(bild.width * f), h = Math.round(bild.height * f);
+  let funde = [];
+  // dreh 1: im Uhrzeigersinn (Schrift von unten nach oben wird waagerecht), -1: dagegen, 0: so wie er ist
+  const lies = async dreh => {
+    const c = document.createElement('canvas'); c.width = dreh ? h : w; c.height = dreh ? w : h;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    if (dreh === 1) { x.translate(h, 0); x.rotate(Math.PI / 2); } else if (dreh === -1) { x.translate(0, w); x.rotate(-Math.PI / 2); }
+    x.drawImage(bild, 0, 0, w, h);
+    const blob = await new Promise(ok => c.toBlob(ok, 'image/png'));
+    const r = await PA.bildLesen(blob, {tsv: true, psm: 11});
+    funde = funde.concat(PA.lageplanKmAusTsv(r.tsv, r.w / c.width, dreh, w, h));
+  };
+  await lies(1); await lies(-1);
+  if (funde.length < 3) await lies(0);
+  // doppelt gelesene Zahlen nur einmal
+  const eins = [];
+  for (const p of funde) if (!eins.some(q => Math.abs(q.km - p.km) < 0.0005 && Math.abs(q.x - p.x) < w * 0.01)) eins.push(p);
+  const aus = eins.map(p => ({km: p.km, x: p.x / f, y: p.y / f}));
+  kmCache.set(k, aus); return aus;
+};
+// Längste Kette, in der die km mit x stetig steigen (oder fallen). Verlesene Zahlen fallen so heraus.
+const kette = l => {
+  const s = l.slice().sort((a, b) => a.x - b.x);
+  const lauf = auf => {
+    // bei gleicher Länge die Kette mit der kleinsten km-Spanne (eine verlesene Zahl macht die Spanne groß)
+    const n = s.length, len = new Array(n).fill(1), vor = new Array(n).fill(-1), start = s.map(p => p.km);
+    for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) {
+      if (!(auf ? s[j].km < s[i].km : s[j].km > s[i].km) || !(s[i].x > s[j].x)) continue;
+      if (len[j] + 1 > len[i] || (len[j] + 1 === len[i] && Math.abs(s[i].km - start[j]) < Math.abs(s[i].km - start[i]))) { len[i] = len[j] + 1; vor[i] = j; start[i] = start[j]; }
+    }
+    const m = Math.max(0, ...len); let i = -1;
+    len.forEach((x, q) => { if (x === m && (i < 0 || Math.abs(s[q].km - start[q]) < Math.abs(s[i].km - start[i]))) i = q; });
+    const k = [];
+    while (i >= 0) { k.unshift(s[i]); i = vor[i]; }
+    return k;
+  };
+  const a = lauf(true), b = lauf(false);
+  return a.length >= b.length ? a : b;
+};
+// Stelle im Plan für km: {x, y} von 0 bis 1, oder null, wenn der km nicht auf diesem Plan liegt
+PA.lageplanKmStelle = (funde, km, bild) => {
+  const k = kette(funde || []); if (k.length < 3 || !isFinite(km)) return null;
+  const kms = k.map(p => p.km), lo = Math.min(...kms), hi = Math.max(...kms), TOL = 0.1;
+  if (km < lo - TOL || km > hi + TOL) return null;
+  let x;
+  if (km <= lo || km >= hi) x = (km <= lo ? k.find(p => p.km === lo) : k.find(p => p.km === hi)).x;
+  else for (let i = 0; i + 1 < k.length; i++) {
+    const a = k[i], b = k[i + 1];
+    if ((km - a.km) * (km - b.km) <= 0) { x = a.km === b.km ? a.x : a.x + (b.x - a.x) * (km - a.km) / (b.km - a.km); break; }
+  }
+  if (x == null) return null;
+  // y: das Gleis. Zwischen den Zahlen die Zeile mit dem längsten dunklen Strich um x, bei mehreren die mittlere
+  const W = bild.width, H = bild.height, ys = k.map(p => p.y).sort((a, b) => a - b), mitte = ys[ys.length >> 1];
+  let y = mitte;
+  const R = Math.max(20, Math.round(W / 60)), x0 = Math.max(0, Math.round(x - R)), x1 = Math.min(W, Math.round(x + R));
+  const y0 = Math.max(0, Math.floor(ys[0])), y1 = Math.min(H, Math.ceil(ys[ys.length - 1]) + 1);
+  if (x1 > x0 && y1 > y0) {
+    const d = bild.getContext('2d').getImageData(x0, y0, x1 - x0, y1 - y0).data, bw = x1 - x0, n = [];
+    for (let r = 0; r < y1 - y0; r++) { let c = 0; for (let i = 0; i < bw; i++) { const o = (r * bw + i) * 4; if (d[o] + d[o + 1] + d[o + 2] < 384) c++; } n.push(c); }
+    const max = Math.max(...n);
+    if (max >= bw * 0.6) {
+      let best = -1;
+      n.forEach((c, r) => { if (c >= max * 0.85 && (best < 0 || Math.abs(y0 + r - mitte) < Math.abs(y0 + best - mitte))) best = r; });
+      y = y0 + best;
+    }
+  }
+  return {x: Math.round(x / W * 1e4) / 1e4, y: Math.round(y / H * 1e4) / 1e4};
+};
+
 // ---------- Einzeichnen: rotes Kästchen, Pfeil, „ARBEITSSTELLE“ ----------
 PA.lageplanZeichnen = (bild, xy) => {
   const c = document.createElement('canvas'); c.width = bild.width; c.height = bild.height;
@@ -4890,6 +4981,31 @@ PA.lageplanSpeichern = async (b, c) => {
 // ---------- Bereich auf der Sipla-Seite ----------
 PA.lageplanHtml = b => PA.lageplanGeht() ? '<h3>Lageplan</h3><div class="pa-lp" data-bw="' + E(b.id) + '"><p class="pa-leise">Lagepläne werden gesucht …</p></div>' : '';
 const setze = (b, aend) => { const s = Object.assign({}, b.sipla || {}, aend); PA.setze(b, 'sipla', s); };
+// Automatisch suchen: Kandidaten nach Nähe zum km, der erste Plan, auf dem der km der Brücke liegt, gewinnt
+const laeuft = new Set();    // Bauwerke, für die gerade gesucht wird
+const versucht = new Set();  // schon gesucht (Bauwerk|km|Plan), damit nichts doppelt läuft
+const offen = new Set();     // Bauwerke, bei denen „anderer Lageplan“ aufgeklappt ist
+const kmVon = b => typeof b.km === 'number' ? b.km : PA.kmZahl(b.km);
+const abstandKm = (e, bst, km) => Math.min(...e.kuerzel.map(x => { const t = bst.find(y => y[1] === x); return t ? Math.abs(t[0] / 1000 - km) : Infinity; }));
+PA.lageplanKandidaten = (b, liste, vorschlag) => {
+  const km = kmVon(b), bst = PA.bstKm(PA.streckeText(b.strecke)), aus = vorschlag ? [vorschlag] : [];
+  const neueste = (p, q) => (q.datum || '').localeCompare(p.datum || '') || p.name.length - q.name.length;
+  const rest = liste.filter(e => e !== vorschlag).map(e => ({e, d: abstandKm(e, bst, km)})).filter(x => x.d <= 15)
+    .sort((p, q) => p.d - q.d || neueste(p.e, q.e)).map(x => x.e);
+  for (const e of rest) if (!aus.some(x => x.kuerzel.join() === e.kuerzel.join())) aus.push(e);   // ältere Fassung desselben Bahnhofs nicht
+  return aus.slice(0, 4);
+};
+const autoSuchen = async (kand, km) => {
+  for (const e of kand) {
+    try {
+      const f = await PA.lageplanKmLesen(e, 1), {bild} = await PA.lageplanLaden(e, 1);
+      const xy = PA.lageplanKmStelle(f, km, bild);
+      if (xy) return {e, xy};
+    } catch(x){}
+  }
+  return null;
+};
+const kmText = km => km.toFixed(3).replace('.', ',');
 PA.lageplanFuellen = async (slot, b) => {
   if (!slot || !PA.lageplanGeht()) return;
   const ordner = await PA.lageplanOrdner();
@@ -4906,16 +5022,35 @@ PA.lageplanFuellen = async (slot, b) => {
     return;
   }
   const l = await PA.lageplanIndex();
-  const {liste, vorschlag, kuerzel} = PA.lageplanPassend(b, l);
+  const {liste, vorschlag, kuerzel, wie, naechster} = PA.lageplanPassend(b, l);
   if (!liste.length) { einrichten('Für Strecke ' + E(PA.streckeText(b.strecke)) + (b.netzBz ? ' (Netzbezirk ' + E(b.netzBz) + ')' : '') + ' ist in den gewählten Ordnern kein Lageplan.'); return; }
-  const d = PA.siplaDaten(b);
+  let d = PA.siplaDaten(b);
+  // Automatisch: passenden Plan finden und die Brücke einzeichnen (nur mit km und Texterkennung)
+  const km = kmVon(b), kannAuto = isFinite(km) && PA.bildGeht && PA.bildGeht();
+  let autoNicht = false;
+  if (kannAuto && !d.lageXY) {
+    const gewaehlt = d.lageplan ? liste.find(e => e.pfad === d.lageplan) : null;
+    const kand = gewaehlt ? [gewaehlt] : PA.lageplanKandidaten(b, liste, vorschlag);
+    const schluessel = b.id + '|' + km + '|' + (gewaehlt ? gewaehlt.pfad : '*');
+    if (laeuft.has(b.id)) { slot.innerHTML = '<p class="pa-leise">Suche die Brücke im Lageplan …</p>'; return; }
+    if (kand.length && !versucht.has(schluessel)) {
+      versucht.add(schluessel); laeuft.add(b.id);
+      slot.innerHTML = '<p class="pa-leise">Suche die Brücke im Lageplan …</p>';
+      let r; try { r = await autoSuchen(kand, km); } finally { laeuft.delete(b.id); }
+      if (r) { setze(b, {lageplan: r.e.pfad, lageXY: r.xy, lageSeite: 1, lageAuto: true}); return; }   // Sipla-Seite zeichnet neu
+      d = PA.siplaDaten(b);
+    }
+    autoNicht = versucht.has(schluessel);
+  }
   const gew = liste.find(e => e.pfad === d.lageplan) || vorschlag;
   // erst fertig bauen, dann auf einmal einsetzen (kein Flackern beim Neuzeichnen der Sipla-Seite)
   const t = document.createElement('div');
-  const {wie, naechster} = PA.lageplanPassend(b, l);
   const vorText = d.lageplan ? '' : wie === 'name' ? ', Vorschlag über den Namen'
     : wie === 'km' && naechster ? ', nächster Bahnhof ' + naechster.kuerzel + (PA.betriebsstelleName(naechster.kuerzel) ? ' ' + PA.betriebsstelleName(naechster.kuerzel) : '') + ' (' + String(Math.round(naechster.abstand * 10) / 10).replace('.', ',') + ' km)' : '';
-  t.innerHTML = '<div class="pa-sp-z"><label>Lageplan (' + liste.length + ' zur Strecke ' + E(PA.streckeText(b.strecke)) + (kuerzel ? ', Bahnhof ' + E(kuerzel) : '') + E(vorText) + ')</label>'
+  // Liste nur auf Wunsch („anderer Lageplan“), oder wenn die App keinen Plan weiß
+  const zu = gew && !offen.has(b.id);
+  t.innerHTML = (gew ? '<p class="pa-lp-kopf">Lageplan: <b>' + E(PA.lageplanText(gew)) + '</b> <button type="button" class="pa-sp-link" data-lp="andere">' + (zu ? 'anderer Lageplan' : 'Liste zuklappen') + '</button></p>' : '')
+    + '<div class="pa-sp-z pa-lp-wahlbox"' + (zu ? ' hidden' : '') + '><label>Lageplan (' + liste.length + ' zur Strecke ' + E(PA.streckeText(b.strecke)) + (kuerzel ? ', Bahnhof ' + E(kuerzel) : '') + E(vorText) + ')</label>'
     + '<input class="feld pa-lp-such" type="search" autocomplete="off" placeholder="Suchen, z. B. Finken oder BFIH" style="margin-bottom:6px">'
     + '<select class="feld pa-lp-wahl"><option value="">Bitte wählen</option>' + liste.map(e => '<option value="' + E(e.pfad) + '"' + (gew && e.pfad === gew.pfad ? ' selected' : '') + '>' + E(PA.lageplanText(e)) + '</option>').join('') + '</select></div>'
     + '<div class="pa-lp-bild"></div>';
@@ -4924,21 +5059,26 @@ PA.lageplanFuellen = async (slot, b) => {
   let r;
   try { r = await PA.lageplanLaden(gew, d.lageSeite || 1); }
   catch(e){ ziel.innerHTML = '<p class="hinweis">Der Lageplan lässt sich nicht öffnen. Ist OneDrive verbunden?</p>'; fertig(); return; }
-  const c = PA.lageplanZeichnen(r.bild, d.lageplan === gew.pfad ? d.lageXY : null);
+  const hier = d.lageXY && d.lageplan === gew.pfad;
+  const c = PA.lageplanZeichnen(r.bild, hier ? d.lageXY : null);
   c.className = 'pa-lp-canvas';
   ziel.innerHTML = (r.seiten > 1 ? '<div class="pa-lp-seiten">Seite: ' + Array.from({length: r.seiten}, (x, i) => '<button type="button" class="zweit' + ((d.lageSeite || 1) === i + 1 ? ' an' : '') + '" data-lp-seite="' + (i + 1) + '">' + (i + 1) + '</button>').join('') + '</div>' : '')
-    + '<p class="pa-leise">' + (d.lageXY && d.lageplan === gew.pfad ? 'Eingezeichnet. Sitzt es nicht, einfach woanders auf die Brücke tippen.' : 'Auf die Brücke tippen, dann wird die Arbeitsstelle eingezeichnet.') + '</p>';
+    + '<p class="pa-leise">' + (hier && d.lageAuto ? 'Automatisch eingezeichnet bei km ' + E(kmText(km)) + '. Bitte prüfen. Sitzt es nicht, auf die richtige Stelle tippen.'
+      : hier ? 'Eingezeichnet. Sitzt es nicht, einfach woanders auf die Brücke tippen.'
+      : (autoNicht ? 'Den km der Brücke hat die App im Plan nicht gefunden. ' : '') + 'Auf die Brücke tippen, dann wird die Arbeitsstelle eingezeichnet.') + '</p>';
   const rahmen = document.createElement('div'); rahmen.className = 'pa-lp-rahmen'; rahmen.appendChild(c); ziel.appendChild(rahmen);
   const kn = document.createElement('div'); kn.className = 'pa-sp-knoepfe';
-  kn.innerHTML = '<button type="button" class="gross" data-lp="speichern"' + (d.lageXY && d.lageplan === gew.pfad ? '' : ' disabled') + '>Für den Workflow speichern</button>'
+  kn.innerHTML = '<button type="button" class="gross" data-lp="speichern"' + (hier ? '' : ' disabled') + '>Für den Workflow speichern</button>'
     + (d.lageplan || d.lageXY ? '<button type="button" class="zweit" data-lp="zurueck">Zurücksetzen</button>' : '') + '<button type="button" class="zweit" data-lp="einrichten">Ordner</button>';
   ziel.appendChild(kn);
   fertig();
   sucheAn(slot);
+  // Rahmen zur Stelle schieben, damit das Kästchen gleich zu sehen ist
+  if (hier) { const rm = slot.querySelector('.pa-lp-rahmen'); if (rm && rm.scrollHeight > rm.clientHeight) rm.scrollTop = Math.max(0, d.lageXY.y * rm.scrollHeight - rm.clientHeight / 2); }
   c.addEventListener('click', ev => {
     const q = c.getBoundingClientRect();
     const xy = {x: Math.round((ev.clientX - q.left) / q.width * 1e4) / 1e4, y: Math.round((ev.clientY - q.top) / q.height * 1e4) / 1e4};
-    setze(b, {lageplan: gew.pfad, lageXY: xy, lageSeite: d.lageSeite || 1});
+    setze(b, {lageplan: gew.pfad, lageXY: xy, lageSeite: d.lageSeite || 1, lageAuto: false});
   });
 };
 // Suchfeld: zeigt in der Liste nur passende Lagepläne (Name, Kürzel, Bahnhof); bleibt genau einer, wird er gewählt
@@ -4968,8 +5108,16 @@ PA.lageplanKlick = async (ev, b, slot) => {
     return true;
   }
   // Zurücksetzen (03.12.2026): Auswahl und Einzeichnung am Bauwerk löschen, danach schlägt die App wieder selbst vor
-  if (k && k.dataset.lp === 'zurueck') { setze(b, {lageplan: '', lageXY: null, lageSeite: 1}); PA.toast('Lageplan zurückgesetzt'); return true; }
-  if (k && k.dataset.lpSeite) { setze(b, {lageSeite: +k.dataset.lpSeite, lageXY: null}); return true; }
+  if (k && k.dataset.lp === 'zurueck') { for (const x of [...versucht]) if (x.startsWith(b.id + '|')) versucht.delete(x); offen.delete(b.id); setze(b, {lageplan: '', lageXY: null, lageSeite: 1, lageAuto: false}); PA.toast('Lageplan zurückgesetzt'); return true; }
+  // „anderer Lageplan“: Liste mit Suchfeld auf- und zuklappen
+  if (k && k.dataset.lp === 'andere') {
+    const box = slot.querySelector('.pa-lp-wahlbox'); if (!box) return true;
+    box.hidden = !box.hidden; if (box.hidden) offen.delete(b.id); else offen.add(b.id);
+    k.textContent = box.hidden ? 'anderer Lageplan' : 'Liste zuklappen';
+    if (!box.hidden) { const f = box.querySelector('.pa-lp-such'); if (f) f.focus(); }
+    return true;
+  }
+  if (k && k.dataset.lpSeite) { setze(b, {lageSeite: +k.dataset.lpSeite, lageXY: null, lageAuto: false}); return true; }
   if (k && k.dataset.lp === 'speichern') {
     const d = PA.siplaDaten(b), e = (await PA.lageplanIndex()).find(x => x.pfad === d.lageplan);
     if (!e || !d.lageXY) { PA.toast('Erst auf die Brücke tippen.'); return true; }
@@ -4981,9 +5129,10 @@ PA.lageplanKlick = async (ev, b, slot) => {
 };
 PA.lageplanWahl = (ev, b) => {
   const s = ev.target.closest('.pa-lp-wahl'); if (!s) return false;
-  setze(b, {lageplan: s.value, lageXY: null, lageSeite: 1}); return true;
+  offen.delete(b.id); setze(b, {lageplan: s.value, lageXY: null, lageSeite: 1, lageAuto: false}); return true;
 };
-PA.css('.pa-lp-rahmen{max-height:460px;overflow:auto;border:1px solid var(--gr);border-radius:10px;background:#fff}'
+PA.css('.pa-lp-kopf{font-size:15px;margin:4px 0 8px}.pa-lp-kopf .pa-sp-link{margin-left:6px}'
+  + '.pa-lp-rahmen{max-height:460px;overflow:auto;border:1px solid var(--gr);border-radius:10px;background:#fff}'
   + '.pa-lp-canvas{display:block;width:100%;height:auto;cursor:crosshair}'
   + '.pa-lp-seiten{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}.pa-lp-seiten .zweit{height:40px;min-width:44px}.pa-lp-seiten .an{background:var(--d);color:#fff}');
 })();
