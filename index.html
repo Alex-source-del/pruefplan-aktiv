@@ -452,7 +452,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V23</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V24</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -554,7 +554,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V23';
+PA.VERSION = 'V24';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -1580,7 +1580,13 @@ const b64Text = t => b64(new TextEncoder().encode(t));
 const zeilen76 = s => s.replace(/(.{76})/g, '$1\r\n');
 const kopfWort = t => /^[\x20-\x7e]*$/.test(t) ? t : '=?UTF-8?B?' + b64Text(t) + '?=';
 const dateiName = t => String(t || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
-PA.anhMailText = (b, e) => PA.ANH_ARTEN[e.art] + ' für ' + (b.name || 'das Bauwerk') + '\n\n' + (PA.teilTextMit ? PA.teilTextMit(b, false) : (b.name || ''));
+// Mailtext (03.12.2026): Gruß, „anbei die VRAO für …“ bzw. „anbei der fertige Sipla für …“, Angaben zum Bauwerk, Gruß mit seinem Vornamen (aus seinen Daten, nicht im Programm)
+PA.anhMailText = (b, e) => {
+  const was = e.art === 'sipla' ? 'der fertige Sipla' : 'die VRAO';
+  const vor = String((((PA.privat() || {}).namen || {}).A || {}).vorname || '').trim();
+  return 'Hallo,\n\nanbei ' + was + ' für ' + (b.name || 'das Bauwerk') + '.\n\n' + (PA.teilTextMit ? PA.teilTextMit(b, false) : (b.name || ''))
+    + '\n\nViele Grüße' + (vor ? '\n' + vor : '');
+};
 // Mail als .eml (X-Unsent: Outlook öffnet sie als neue Mail zum Senden). Kein Absender, kein Empfänger.
 PA.anhEml = (b, e, u8) => {
   const grenze = '----=_PA_' + PA.neueId().replace(/-/g, '');
