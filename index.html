@@ -452,7 +452,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V25</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V26</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -554,7 +554,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V25';
+PA.VERSION = 'V26';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -5470,9 +5470,17 @@ PA.siplaGeraet = (b, schluessel) => {
 
 // ---------- Frist-Meldung (Bauschritt 4, 03.12.2026) ----------
 // Bauwerk mit „Betra“ in der Überschrift und ohne Sipla-Nummer (Zeichen „Sipla fehlt“).
-// Frist = 3 Wochen vor dem nächsten Termin aus der Bemerkung. Ab der Frist: neongrüner Balken ganz oben (blinkt nicht).
+// Frist = 20 Werktage vor dem nächsten Termin aus der Bemerkung (03.12.2026, Vorgabe der Maßnahmenplanung; vorher 3 Wochen).
+// Werktage = Montag bis Freitag ohne Feiertage Berlin und Brandenburg. Ab der Frist: neongrüner Balken ganz oben (blinkt nicht).
 // Kein Datum in der Bemerkung: ruhiger Hinweis „Betra ohne Datum“. Termin vorbei oder Nummer eingetragen: weg.
-PA.SIPLA_FRIST_TAGE = 21;
+PA.SIPLA_FRIST_WERKTAGE = 20;
+// Tag, an dem noch n Werktage bis zum Termin bleiben (Termin selbst zählt nicht)
+PA.werktageVor = (iso, n) => {
+  const [y, m, d] = iso.split('-').map(Number), fei = new Set(PA.feiertage(y).concat(PA.feiertage(y - 1)));
+  const t = new Date(y, m - 1, d); let k = 0;
+  while (k < n) { t.setDate(t.getDate() - 1); const w = t.getDay(), i = PA.isoDatum(t); if (w !== 0 && w !== 6 && !fei.has(i)) k++; }
+  return PA.isoDatum(t);
+};
 PA.siplaFristen = abIso => {
   abIso = abIso || PA.heuteIso();
   const faellig = [], ohneDatum = [];
@@ -5481,7 +5489,7 @@ PA.siplaFristen = abIso => {
     let ter = []; try { ter = PA.termine(b); } catch(e){ ter = []; }
     if (!ter.length) { ohneDatum.push(b); continue; }
     const t = ter.find(x => x.iso >= abIso); if (!t) continue;
-    const [y, m, d] = t.iso.split('-').map(Number), frist = PA.isoDatum(new Date(y, m - 1, d - PA.SIPLA_FRIST_TAGE));
+    const frist = PA.werktageVor(t.iso, PA.SIPLA_FRIST_WERKTAGE);
     if (abIso >= frist) faellig.push({b, iso: t.iso, frist});
   }
   faellig.sort((p, q) => p.iso < q.iso ? -1 : p.iso > q.iso ? 1 : PA.sortierung(p.b, q.b));
