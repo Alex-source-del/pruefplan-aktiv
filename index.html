@@ -452,7 +452,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V24</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V25</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -554,7 +554,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V24';
+PA.VERSION = 'V25';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -2074,7 +2074,7 @@ Object.defineProperty(PA, 'einfuegenZeichnen', {configurable: true, enumerable: 
 // Mehrere Termine ab heute: er wählt einen aus. Die App baut eine Termindatei (.ics):
 //   Titel: Stichwort und Bauwerk, z. B. „Betra Nachtschicht mit Wemotec · EÜ Brieskow-Kanal“.
 //   Zeit: aus der Bemerkung (wie beim Sipla, PA.siplaTermin). Ohne Uhrzeit: bei Betra oder Nacht 22:00 bis 05:00 Uhr (bis zum nächsten Tag), sonst ganztägig.
-//   Ort: Strecke und Km. Text: Bemerkung, SAP-Zeile, Navi-Link.
+//   Ort: Strecke und Km. Text: „Hallo, anbei der Termin: …“, Bemerkung, SAP-Zeile, Navi-Link, Gruß.
 // Laptop: Datei in den Listen-Ordner (PA.speichereDatei), Doppelklick öffnet sie in Outlook. Tablet: Teilen des Geräts mit der Datei.
 // Ohne Absender, ohne Teilnehmer: die Person trägt er in Outlook selbst ein.
 (function(){
@@ -2140,9 +2140,13 @@ const tagIcs = iso => iso.replace(/-/g, '');
 const zeitIcs = (iso, hm) => tagIcs(iso) + 'T' + hm.replace(':', '') + '00';
 const utcJetzt = () => new Date(PA.jetzt()).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 PA.einladungOrt = b => 'Strecke ' + PA.streckeText(b.strecke) + ', km ' + PA.kmText(b.km);
-PA.einladungBeschreibung = b => {
+// Text (03.12.2026 mit Rahmen wie bei der Mail): „Hallo, anbei der Termin: …“, Bemerkung, SAP-Zeile, Navi-Link, Gruß mit seinem Vornamen (aus seinen Daten)
+PA.einladungBeschreibung = (b, t) => {
   const bem = [b.bemT, b.bemL].map(x => String(x || '').trim()).filter(Boolean).join('\n');
-  return (bem ? 'Bemerkung: ' + bem + '\n\n' : '') + (PA.kopierText ? PA.kopierText(b) : (b.name || '')) + '\n' + (PA.mapsLink ? PA.mapsLink(b) : '');
+  const vor = String((((PA.privat() || {}).namen || {}).A || {}).vorname || '').trim();
+  return 'Hallo,\n\nanbei der Termin' + (t ? ': ' + PA.einladungStichwort(b, t) + ', ' + String(b.name || 'Bauwerk').trim() : '') + '.\n\n'
+    + (bem ? 'Bemerkung: ' + bem + '\n\n' : '') + (PA.kopierText ? PA.kopierText(b) : (b.name || '')) + '\n' + (PA.mapsLink ? PA.mapsLink(b) : '')
+    + '\n\nViele Grüße' + (vor ? '\n' + vor : '');
 };
 PA.einladungIcs = (b, t) => {
   const z = PA.einladungZeit(b, t);
@@ -2153,7 +2157,7 @@ PA.einladungIcs = (b, t) => {
     .concat(z.ganz ? [] : VTIMEZONE)
     .concat(['BEGIN:VEVENT', 'UID:' + String(b.id || 'bw').replace(/[^A-Za-z0-9_-]/g, '') + '-' + tagIcs(t.iso) + '@pruefplan-aktiv', 'DTSTAMP:' + utcJetzt()])
     .concat(zeit)
-    .concat(['SUMMARY:' + icsText(PA.einladungTitel(b, t)), 'LOCATION:' + icsText(PA.einladungOrt(b)), 'DESCRIPTION:' + icsText(PA.einladungBeschreibung(b)),
+    .concat(['SUMMARY:' + icsText(PA.einladungTitel(b, t)), 'LOCATION:' + icsText(PA.einladungOrt(b)), 'DESCRIPTION:' + icsText(PA.einladungBeschreibung(b, t)),
       'TRANSP:OPAQUE', 'END:VEVENT', 'END:VCALENDAR']);
   return zeilen.map(falten).join('\r\n') + '\r\n';
 };
@@ -4800,6 +4804,8 @@ PA.termine = (b, jahr) => {
         if (schon.has(k)) continue; schon.add(k);
         // alle Stichworte des Abschnitts zu diesem Datum (ohne Nacht), in der Reihenfolge im Text, z. B. ['Sperrung', 'Steiger']
         let arten = [...new Set(st.filter(s => !s.nacht && zuDatum(s) === dx).sort((p, q) => p.a - q.a).map(s => s.art))];
+        // Stichworte aus den Zeilen ohne Datum daneben (03.12.2026), z. B. „Wemotec“ in der Zeile unter „24.05. - 25.05.2027“
+        if (wo === 'L') stichworte(umfeld.replace(seg.trim(), ' ')).filter(s => !s.nacht).sort((p, q) => p.a - q.a).forEach(s => { if (!arten.includes(s.art)) arten.push(s.art); });
         if (!arten.length && art !== 'Nachtschicht') arten = [art];
         aus.push({iso, art, arten, nacht: nacht || nachtKopf || /nacht/i.test(seg), text: seg.trim(), umfeld, ende: dx.ende ? PA.isoDatum(dx.ende) : ''});
       }
