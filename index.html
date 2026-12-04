@@ -452,7 +452,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V34</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V35</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -555,7 +555,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V34';
+PA.VERSION = 'V35';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -1581,12 +1581,12 @@ const b64Text = t => b64(new TextEncoder().encode(t));
 const zeilen76 = s => s.replace(/(.{76})/g, '$1\r\n');
 const kopfWort = t => /^[\x20-\x7e]*$/.test(t) ? t : '=?UTF-8?B?' + b64Text(t) + '?=';
 const dateiName = t => String(t || '').replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim();
-// Mailtext (03.12.2026): Gruß, „anbei die VRAO für …“ bzw. „anbei der fertige Sipla für …“, Angaben zum Bauwerk, Gruß mit seinem Vornamen (aus seinen Daten, nicht im Programm)
+// Mailtext (03.12.2026): Gruß, „anbei die VRAO für …“ bzw. „anbei der fertige Sipla für …“, Angaben zum Bauwerk, Gruß „Beste Grüße“ mit seinem Nachnamen (04.12.2026, aus seinen Daten, nicht im Programm)
 PA.anhMailText = (b, e) => {
   const was = e.art === 'sipla' ? 'der fertige Sipla' : 'die VRAO';
-  const vor = String((((PA.privat() || {}).namen || {}).A || {}).vorname || '').trim();
+  const nach = String((((PA.privat() || {}).namen || {}).A || {}).name || '').trim();
   return 'Hallo,\n\nanbei ' + was + ' für ' + (b.name || 'das Bauwerk') + '.\n\n' + (PA.teilTextMit ? PA.teilTextMit(b, false) : (b.name || ''))
-    + '\n\nViele Grüße' + (vor ? '\n' + vor : '');
+    + '\n\nBeste Grüße' + (nach ? '\n' + nach : '');
 };
 // Mail als .eml (X-Unsent: Outlook öffnet sie als neue Mail zum Senden). Kein Absender, kein Empfänger.
 PA.anhEml = (b, e, u8) => {
@@ -2141,13 +2141,13 @@ const tagIcs = iso => iso.replace(/-/g, '');
 const zeitIcs = (iso, hm) => tagIcs(iso) + 'T' + hm.replace(':', '') + '00';
 const utcJetzt = () => new Date(PA.jetzt()).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
 PA.einladungOrt = b => 'Strecke ' + PA.streckeText(b.strecke) + ', km ' + PA.kmText(b.km);
-// Text (03.12.2026 mit Rahmen wie bei der Mail): „Hallo, anbei der Termin: …“, Bemerkung, SAP-Zeile, Navi-Link, Gruß mit seinem Vornamen (aus seinen Daten)
+// Text (03.12.2026 mit Rahmen wie bei der Mail): „Hallo, anbei der Termin: …“, Bemerkung, SAP-Zeile, Navi-Link, Gruß „Beste Grüße“ mit seinem Nachnamen (04.12.2026, aus seinen Daten)
 PA.einladungBeschreibung = (b, t) => {
   const bem = [b.bemT, b.bemL].map(x => String(x || '').trim()).filter(Boolean).join('\n');
-  const vor = String((((PA.privat() || {}).namen || {}).A || {}).vorname || '').trim();
+  const nach = String((((PA.privat() || {}).namen || {}).A || {}).name || '').trim();
   return 'Hallo,\n\nanbei der Termin' + (t ? ': ' + PA.einladungStichwort(b, t) + ', ' + String(b.name || 'Bauwerk').trim() : '') + '.\n\n'
     + (bem ? 'Bemerkung: ' + bem + '\n\n' : '') + (PA.kopierText ? PA.kopierText(b) : (b.name || '')) + '\n' + (PA.mapsLink ? PA.mapsLink(b) : '')
-    + '\n\nViele Grüße' + (vor ? '\n' + vor : '');
+    + '\n\nBeste Grüße' + (nach ? '\n' + nach : '');
 };
 PA.einladungIcs = (b, t) => {
   const z = PA.einladungZeit(b, t);
