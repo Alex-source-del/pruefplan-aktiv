@@ -452,7 +452,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V35</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V36</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -555,7 +555,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V35';
+PA.VERSION = 'V36';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -3132,6 +3132,21 @@ function nameOhneTermin(t){
 }
 const amNamen = (z, jahr) => !z.tp && !(z.strecke && z.km != null) && z.name ? PA.bauwerkAmNamen(z.name, jahr) : null;
 
+// Notiz ohne Datum (04.12.2026): was in der Zeile neben den Angaben zum Bauwerk steht, z. B. aus der Wunschliste
+// „6153081BR0001600 6153+092,145 |E EÜ Brieskow-Kanal  SharePlan 4711, Betra beantragt“ -> „SharePlan 4711, Betra beantragt“.
+// Wird nur angehängt (neue Zeile im langen Text der Bemerkung), nie etwas geändert, und nicht doppelt.
+function notizAus(text, z, b){
+  let t = String(text || '').replace(/\t/g, '  ');
+  t = t.replace(/(?<![0-9A-Z-])[0-9A-Z][0-9A-Z-]{6}[A-Z]{2}\d{7}(?![0-9A-Z])/gi, ' ')     // Technischer Platz
+    .replace(/(?<!\d)\d{4}\+\d{1,3},\d{3}(?:\+\d+)?/g, ' ')                               // SAP: 6153+092,145+1637
+    .replace(/\|E(?=\s|$)/g, ' ');
+  for (const n of [b && b.name, z && z.name]) if (n && String(n).trim().length >= 3) t = t.split(String(n).trim()).join(' ');
+  t = t.replace(/\b(?:strecke|str\.?|vzg)\s*(?:nr\.?)?\s*:?\s*\d{4}(?!\d)/gi, ' ').replace(/\bkm\.?\s*:?\s*\d{1,3}(?:[.,]\d{1,3})?(?!\d)/gi, ' ');
+  t = t.replace(/\s+/g, ' ').replace(/^[\s,;:·|.\-–]+|[\s,;:·|\-–]+$/g, '').trim();
+  return (t.match(/[a-zäöüß]/gi) || []).length >= 3 ? t : '';
+}
+const notizSchonDa = (b, n) => [b.bemT, b.bemL].some(x => String(x || '').includes(n));
+
 // Einträge den Bauwerken zuordnen
 function zuordnen(eintraege, jahr){
   const liste = PA.liste(jahr), aus = [];
@@ -3162,7 +3177,8 @@ function zuordnen(eintraege, jahr){
     if (b) {
       x.ih = !!(z.ih && txt(z.ih) !== txt(b.ih));
       x.felder = ['tp', 'std', 'art', 'name'].filter(f => !leer(z[f]) && leerIm(b, f));
-      if (!x.termin && !x.ih && !x.felder.length) x.schon = true;
+      if (!x.termin) { const n = notizAus(e.text, z, b); if (n && !notizSchonDa(b, n)) x.notiz = n; }
+      if (!x.termin && !x.ih && !x.felder.length && !x.notiz) x.schon = true;
     } else if (x.termin || (z.ih && !z.name) || kand.length > 1) x.offen = true;
     else if (z.name && z.strecke && z.km != null) { x.neu = true; x.ih = !!z.ih; }
     else continue;   // nichts Brauchbares
@@ -3227,6 +3243,8 @@ function anwenden(eintraege){
     if (x.termin) { const m = bemNeu(b, x); PA.setze(b, 'bemT', m.bemT, false); PA.setze(b, 'bemL', m.bemL, false); }
     if (x.z.ih && txt(x.z.ih) !== txt(b.ih)) PA.setze(b, 'ih', x.z.ih, false);
     for (const f of (x.felder || [])) if (leerIm(b, f) && !leer(x.z[f])) PA.setze(b, f, x.z[f], false);
+    // Notiz: nur anhängen, nichts ändern
+    if (x.notiz && !notizSchonDa(b, x.notiz)) { const l = String(b.bemL || '').replace(/\s+$/, ''); PA.setze(b, 'bemL', (l ? l + '\n' : '') + x.notiz, false); }
     lageSetzen(b);
     n++;
   }
@@ -3271,6 +3289,7 @@ function einfuegenVorschau(text){
     if (x.neu) was.push('<b>Neues Bauwerk</b>' + (x.z.std ? ' · ' + E(PA.stdText(x.z.std)) + ' Std' : ''));
     if (x.z.ih && (x.ih || x.neu)) was.push('IH <b>' + E(x.z.ih) + '</b>' + (x.b && x.b.ih && txt(x.b.ih) !== txt(x.z.ih) ? ' (statt ' + E(x.b.ih) + ')' : ''));
     if (x.felder && x.felder.length) was.push('ergänzt: ' + x.felder.map(k => E(FELD_NAME[k])).join(', '));
+    if (x.notiz) was.push('Notiz in die Bemerkung: <b>' + E(x.notiz) + '</b>');
     if (x.schon) was.push('schon da, nichts zu tun');
     h += '<div>' + (was.join(' · ') || 'Termin') + '</div>';
     if (x.b) h += '<div class="pa-el-bw">→ ' + E(bwZeile(x.b)) + '</div>';
@@ -3323,6 +3342,7 @@ function einfuegenVorschau(text){
         x.b = b; x.weg = false; x.kand = [];
         x.ih = !!(x.z.ih && txt(x.z.ih) !== txt(b.ih));
         x.felder = ['tp', 'std', 'art'].filter(fd => !leer(x.z[fd]) && leerIm(b, fd));
+        if (!x.termin) { const n = notizAus(x.text, x.z, b); x.notiz = n && !notizSchonDa(b, n) ? n : ''; }
         if (!erledigt) zeichne();
       }
     }
