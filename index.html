@@ -452,7 +452,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V33</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V34</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -555,7 +555,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V33';
+PA.VERSION = 'V34';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -3084,7 +3084,16 @@ function erkennen(text){
       const t = block.join('\n');
       ausGruppe(t, felderAusText(t));
     } else {
-      for (const x of infos) if (x.datum || x.stich.length) kontextSetzen(x.t);
+      for (const x of infos) {
+        let nt = x.g.name ? amNamen(x.g, jahr) : null;
+        if (!(nt && nt.plan.length + nt.liste.length) && !x.g.tp && !x.g.strecke) {
+          const n2 = nameOhneTermin(x.t), g2 = Object.assign({}, x.g, {name: n2});
+          const t2 = n2 ? amNamen(g2, jahr) : null;
+          if (t2 && t2.plan.length + t2.liste.length) { x.g = g2; nt = t2; }
+        }
+        if (nt && nt.plan.length + nt.liste.length) { ausGruppe(x.t, x.g); continue; }   // Bauwerk am Namen (04.12.2026)
+        if (x.datum || x.stich.length) kontextSetzen(x.t);
+      }
     }
   }
   merkeOffen();
@@ -3093,6 +3102,36 @@ function erkennen(text){
   for (const e of eintraege) if (e.ohneOrt) { delete e.z.kms; }
   return zuordnen(eintraege, jahr);
 }
+// ---------- Bauwerk am Namen (04.12.2026): nur wenn weder TP noch Strecke und Km dastehen ----------
+// Abkürzungen gelten gleich („Kreuzungsbauwerk“ = „Krbw.“), Groß/klein, Punkte und Striche egal. Gleicher Name zählt vor „steckt drin“
+// (dann mindestens 8 Zeichen, „Brieskow“ findet „EÜ Brieskow-Kanal“). Zuerst im Prüfplan, dann in der Bauwerksliste (nur was nicht im Plan ist).
+const KURZ = [[/kreuzungsbauwerk/g, 'krbw'], [/eisenbahnueberfuehrung/g, 'eue'], [/strassenueberfuehrung/g, 'sue'], [/fussgaengerueberfuehrung/g, 'fue'], [/personentunnel/g, 'pt'], [/strasse(?![a-z])/g, 'str']];
+function nameNorm(s){
+  let t = txt(s).toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+  for (const [re, k] of KURZ) t = t.replace(re, k);
+  return t.replace(/[^a-z0-9]+/g, '');
+}
+PA.bauwerkAmNamen = (name, jahr) => {
+  const n = nameNorm(name), leerT = {plan: [], liste: []};
+  if (n.length < 6) return leerT;
+  const punkte = x => { const m = nameNorm(x); if (!m) return 0; if (m === n) return 2; return Math.min(m.length, n.length) >= 8 && (m.includes(n) || n.includes(m)) ? 1 : 0; };
+  const plan = PA.liste(jahr || PA.jahr());
+  const imPlan = li => plan.some(b => (b.tp && b.tp === li.tp) || (PA.streckeText(b.strecke) === li.strecke && li.km != null && PA.kmGleich(b.km, li.km)));
+  let p = plan.map(b => [b, punkte(b.name)]).filter(x => x[1]);
+  let l = (PA.bauwerksliste ? PA.bauwerksliste() : []).map(b => [b, punkte(b.name)]).filter(x => x[1] && !imPlan(x[0]));
+  if (p.some(x => x[1] === 2) || l.some(x => x[1] === 2)) { p = p.filter(x => x[1] === 2); l = l.filter(x => x[1] === 2); }
+  return {plan: p.map(x => x[0]), liste: l.map(x => x[0])};
+};
+// Name aus einer Zeile ohne Ort, wenn felderAusText keinen fand (Stichwort im selben Stück: „Krbw Cottbus W9 Betra 12.05.“)
+function nameOhneTermin(t){
+  let r = String(t || '');
+  for (const re of [RE_DATUM2, RE_DATUM]) { re.lastIndex = 0; r = r.replace(re, ' '); }
+  r = r.replace(RE_ZEIT, ' ').replace(WOCHENTAG, ' ');
+  for (const st of stichworte(r).reverse()) r = r.slice(0, st.a) + ' ' + r.slice(st.z);
+  return r.replace(/\s+/g, ' ').replace(/^[\s,.;:–-]+|[\s,.;:–-]+$/g, '').trim();
+}
+const amNamen = (z, jahr) => !z.tp && !(z.strecke && z.km != null) && z.name ? PA.bauwerkAmNamen(z.name, jahr) : null;
+
 // Einträge den Bauwerken zuordnen
 function zuordnen(eintraege, jahr){
   const liste = PA.liste(jahr), aus = [];
@@ -3109,6 +3148,13 @@ function zuordnen(eintraege, jahr){
       if (kand.length === 1) b = kand[0];
     }
     if (!b && z.ih) b = liste.find(x => x.ih && txt(x.ih) === txt(z.ih)) || null;
+    // Am Namen: ein Treffer im Plan = dieses Bauwerk; einer nur in der Liste = neu aus der Liste; mehrere = zum Antippen
+    const nt = !b ? amNamen(z, jahr) : null;
+    if (nt) {
+      if (nt.plan.length === 1 && !nt.liste.length) b = nt.plan[0];
+      else if (!nt.plan.length && nt.liste.length === 1) { z.tp = nt.liste[0].tp; z.name = nt.liste[0].name; }
+      else if (nt.plan.length + nt.liste.length > 1) kand = nt.plan.concat(nt.liste.map(li => Object.assign({liste: true}, li)));
+    }
     // Bauwerksliste: nur TP oder nur Strecke und Km genügen; TP und Name kommen aus der Liste
     if (!b) { ausListeErgaenzen(z); if (z.tp) b = PA.findeTp(z.tp, jahr); if (!b && z.strecke && z.km != null && !kand.length) { kand = PA.findeBw(z.strecke, z.km, jahr); if (kand.length === 1) { b = kand[0]; kand = []; } } }
     else { const li = PA.ausListe ? PA.ausListe(b.tp || z.tp, b.strecke, b.km) : null; if (li && !z.tp && !b.tp) z.tp = li.tp; }
@@ -3198,16 +3244,19 @@ function bwWaehlen(kand){
     const f = PA.fenster('Bauwerk wählen', '<input type="search" class="such pa-el-such" placeholder="Suchen: Strecke, Km, Name" autocomplete="off"><div class="liste pa-el-liste pa-el-bwl"></div>',
       {breit: true, zu: () => { if (!fertig) { fertig = true; ok(null); } }});
     const such = f.querySelector('.pa-el-such'), el = f.querySelector('.pa-el-bwl');
-    const ids = new Set((kand || []).map(b => b.id));
+    const ids = new Set((kand || []).filter(b => !b.liste).map(b => b.id));
+    const ausL = (kand || []).filter(b => b.liste);
     const zeige = () => {
       const s = such.value.trim().toLowerCase().replace(',', '.');
       let l = PA.liste(jahr);
       if (s) l = l.filter(b => [b.strecke, PA.kmText(b.km), String(b.km), b.name, b.tp, b.ih].some(v => String(v == null ? '' : v).toLowerCase().replace(',', '.').includes(s)));
       l.sort((a, b) => (ids.has(b.id) - ids.has(a.id)) || PA.sortierung(a, b));
-      el.innerHTML = l.slice(0, 200).map(b => '<button type="button" data-id="' + E(b.id) + '"' + (ids.has(b.id) ? ' class="an"' : '') + '>' + E(bwZeile(b)) + (b.tp ? '<br><small>' + E(b.tp) + '</small>' : '') + '</button>').join('') || '<div class="pa-el-klein" style="padding:10px">Nichts gefunden.</div>';
+      const lt = ausL.map((b, i) => [b, i]).filter(([b]) => !s || [b.strecke, PA.kmText(b.km), b.name, b.tp].some(v => String(v == null ? '' : v).toLowerCase().replace(',', '.').includes(s)));
+      el.innerHTML = (lt.map(([b, i]) => '<button type="button" class="an" data-li="' + i + '">' + E(bwZeile(b)) + '<br><small>' + E(b.tp) + ' · aus der Bauwerksliste, wird neu angelegt</small></button>').join('')
+        + l.slice(0, 200).map(b => '<button type="button" data-id="' + E(b.id) + '"' + (ids.has(b.id) ? ' class="an"' : '') + '>' + E(bwZeile(b)) + (b.tp ? '<br><small>' + E(b.tp) + '</small>' : '') + '</button>').join('')) || '<div class="pa-el-klein" style="padding:10px">Nichts gefunden.</div>';
     };
     such.oninput = zeige; zeige();
-    el.onclick = e => { const k = e.target.closest('button[data-id]'); if (!k) return; fertig = true; f.zu(); ok(PA.bw(k.dataset.id, jahr)); };
+    el.onclick = e => { const k = e.target.closest('button[data-id], button[data-li]'); if (!k) return; fertig = true; f.zu(); ok(k.dataset.li != null ? ausL[+k.dataset.li] : PA.bw(k.dataset.id, jahr)); };
   });
 }
 
@@ -3246,7 +3295,8 @@ function einfuegenVorschau(text){
     h += gruppe('Geht dahin', l.filter(x => (x.b || x.neu) && !x.schon));
     h += gruppe('Schon da', l.filter(x => x.schon));
     h += gruppe('Weggelassen', l.filter(x => x.weg && !x.b && !x.neu));
-    h += '<div class="unten"><button type="button" class="zweit pa-el-ab">Abbrechen</button><button type="button" class="gross pa-el-ok"' + (ok.length ? '' : ' disabled') + '>OK</button></div>';
+    // Knopf sagt, was passiert (04.12.2026): kommt ein neues Bauwerk dazu „Bauwerk anlegen“, sonst „OK“
+    h += '<div class="unten"><button type="button" class="zweit pa-el-ab">Abbrechen</button><button type="button" class="gross pa-el-ok"' + (ok.length ? '' : ' disabled') + '>' + (ok.some(x => x.neu) ? 'Bauwerk anlegen' : 'OK') + '</button></div>';
     if (!f) f = PA.fenster('Erkannt', h, {breit: true, zu: () => { erledigt = true; }});
     else f.querySelector('.pa-inhalt').innerHTML = h;
   };
@@ -3265,7 +3315,11 @@ function einfuegenVorschau(text){
     if (k.classList.contains('pa-el-wegk')) { x.weg = !x.weg; zeichne(); return; }
     if (k.classList.contains('pa-el-wahl')) {
       const b = await bwWaehlen(x.kand.length ? x.kand : x.b ? [x.b] : []);
-      if (b) {
+      if (b && b.liste) {   // aus der Bauwerksliste: neu anlegen
+        for (const fd of ['tp', 'name', 'strecke', 'km', 'netz', 'netzBz']) if (!leer(b[fd])) x.z[fd] = b[fd];
+        x.b = null; x.weg = false; x.kand = []; x.offen = false; x.neu = true; x.ih = !!x.z.ih; x.felder = [];
+        if (!erledigt) zeichne();
+      } else if (b) {
         x.b = b; x.weg = false; x.kand = [];
         x.ih = !!(x.z.ih && txt(x.z.ih) !== txt(b.ih));
         x.felder = ['tp', 'std', 'art'].filter(fd => !leer(x.z[fd]) && leerIm(b, fd));
