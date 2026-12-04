@@ -233,6 +233,7 @@ table.sap td button.sapk.kopiert{background:#ffe082;color:var(--text)}
 .pa-einf textarea{flex:1;min-width:0;height:56px;min-height:56px;resize:vertical;border:1.5px solid var(--gr);border-radius:var(--r);padding:8px 10px;font:inherit;font-size:16px;background:#fff;color:var(--text);transition:height .15s}
 .pa-einf textarea:focus{height:150px;outline:2px solid var(--bl);outline-offset:-1px}
 .pa-einf .gross{width:auto;flex:0 0 auto;min-width:112px;height:56px;margin:0;padding:0 18px}
+.pa-einf .pa-einf-leeren{flex:0 0 auto;min-width:96px;height:56px;margin:0;padding:0 14px;font-size:16px;color:var(--d)}
 .pa-el-liste{max-height:60vh;overflow:auto}
 .pa-el-liste button{min-height:56px;font-size:15px;padding:10px 12px}
 .pa-el-liste button.an{background:#e3ecfa;border-left:5px solid var(--bl)}
@@ -255,7 +256,7 @@ table.sap td button.sapk.kopiert{background:#ffe082;color:var(--text)}
 .pa-el-orig{display:block;white-space:pre-wrap;color:var(--leise);font-size:12px;margin-top:4px;max-height:7em;overflow:auto}
 .pa-el-knoepfe{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
 .pa-el-knoepfe .zweit{flex:1;min-width:140px;min-height:48px}
-@media (max-width:520px){.pa-einf{flex-direction:column}.pa-einf .gross{width:100%}}
+@media (max-width:520px){.pa-einf{flex-direction:column}.pa-einf .gross,.pa-einf .pa-einf-leeren{width:100%}}
 
 /* PRÜFPLAN AKTIV: Liste, Bauwerksseite, Übersicht */
 .pa-oben{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:4px 0 10px}
@@ -452,7 +453,7 @@ table.pa-monate td{border-top:1px solid #e3e8ee;padding:7px 10px}
 </style>
 </head>
 <body>
-<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V36</span></header>
+<header id="paKopf"><h1>PRÜFPLAN AKTIV</h1><span class="pa-abgleich" id="paAbgleich"></span><span class="ver" id="ver">V37</span></header>
 <nav class="pa-nav"><button id="navPlan" class="an">Prüfplan</button><button id="navAus">Ausbleibe</button></nav>
 <div id="seitePlan"></div>
 <div id="seiteAus" class="versteckt">
@@ -555,7 +556,7 @@ break;case"<bookViews":;case"<bookViews>":;case"</bookViews>":break;case"<workbo
 (function(){
 'use strict';
 const PA = window.PA = window.PA || {};
-PA.VERSION = 'V36';
+PA.VERSION = 'V37';
 PA.KEY = 'pa_daten_v1';          // synchronisierte Daten (Prüfpläne, Urlaub)
 PA.KEY_GERAET = 'pa_geraet_v1';  // nur dieses Gerät (Schlüssel, Einstellungen)
 
@@ -2871,7 +2872,7 @@ function vorschau(quellen, fehler){
 const STICH = [
   [/stra(ß|ss)ensperrung/gi, 'Straßensperrung'], [/vollsperrung/gi, 'Vollsperrung'], [/sperrpause/gi, 'Sperrpause'], [/sperrung/gi, 'Sperrung'],
   [/bootseinsatz/gi, 'Bootseinsatz'], [/boot/gi, 'Boot'], [/hubsteiger/gi, 'Steiger'], [/steiger/gi, 'Steiger'], [/betra/gi, 'Betra'],
-  [/hebeb(ü|ue)hne/gi, 'Hebebühne'], [/wemo-?tec/gi, 'Wemotec'], [/zweiwege/gi, 'Zweiwege'],
+  [/hebeb(ü|ue)hne/gi, 'Hebebühne'], [/wemo-?tec/gi, 'Wemotec'], [/zweiwege/gi, 'Zweiwege'], [/baubeginn/gi, 'Baubeginn'],
   [/nachtschicht/gi, 'Nachtschicht', true], [/nacht/gi, 'Nachtschicht', true]
 ];
 function stichworte(text){
@@ -3098,10 +3099,23 @@ function erkennen(text){
   }
   merkeOffen();
   // Termine ohne Ort (Überschrift ohne Bauwerk darunter): er tippt das Bauwerk an
-  for (const t of offeneKontexte) { const termin = terminIn(t, jahr, null); if (termin) eintraege.push({text: t.trim(), z: felderAusText(t), termin, ohneOrt: true}); }
+  for (const t of offeneKontexte) { const termin = terminIn(t, jahr, null); if (termin && !eintraege.some(e => e.termin && e.termin.iso === termin.iso && !e.ohneOrt)) eintraege.push({text: t.trim(), z: felderAusText(t), termin, ohneOrt: true}); }
   for (const e of eintraege) if (e.ohneOrt) { delete e.z.kms; }
-  return zuordnen(eintraege, jahr);
+  const aus = zuordnen(eintraege, jahr);
+  // SharePlan-Nummer (04.12.2026): „CS-5339“ irgendwo im Text (Betreff, „Maßnahme CS-5339“). Gilt, wenn genau ein Bauwerk erkannt ist.
+  const sp = sharePlanAus(text), ziele = aus.filter(x => x.b || x.neu);
+  if (sp && ziele.length && ziele.every(x => (x.b || x.z).tp === (ziele[0].b || ziele[0].z).tp)) for (const x of ziele) if (!x.b || !sharePlanDa(x.b)) { x.shareplan = sp; x.schon = false; }
+  return aus;
 }
+// SharePlan-Nummer: „CS-“ und Ziffern; steht „SharePlan“ oder „Maßnahme“ im Text, auch andere Kürzel („BLN-1234“)
+function sharePlanAus(text){
+  const t = String(text || '');
+  let m = /(?<![A-Za-z0-9-])(CS-\d{3,6})(?![0-9-])/i.exec(t);
+  if (!m && /shareplan|ma(ß|ss)nahme/i.test(t)) m = /(?<![A-Za-z0-9-])([A-Z]{2,3}-\d{3,6})(?![0-9-])/.exec(t);
+  return m ? m[1].toUpperCase() : '';
+}
+PA.sharePlanAus = sharePlanAus;
+const sharePlanDa = b => { const v = String((b && b.sipla && b.sipla.shareplan) || '').trim().toUpperCase(); return !!v && v !== 'CS-'; };
 // ---------- Bauwerk am Namen (04.12.2026): nur wenn weder TP noch Strecke und Km dastehen ----------
 // Abkürzungen gelten gleich („Kreuzungsbauwerk“ = „Krbw.“), Groß/klein, Punkte und Striche egal. Gleicher Name zählt vor „steckt drin“
 // (dann mindestens 8 Zeichen, „Brieskow“ findet „EÜ Brieskow-Kanal“). Zuerst im Prüfplan, dann in der Bauwerksliste (nur was nicht im Plan ist).
@@ -3178,9 +3192,13 @@ function zuordnen(eintraege, jahr){
       x.ih = !!(z.ih && txt(z.ih) !== txt(b.ih));
       x.felder = ['tp', 'std', 'art', 'name'].filter(f => !leer(z[f]) && leerIm(b, f));
       if (!x.termin) { const n = notizAus(e.text, z, b); if (n && !notizSchonDa(b, n)) x.notiz = n; }
-      if (!x.termin && !x.ih && !x.felder.length && !x.notiz) x.schon = true;
+      if (!x.termin && !x.ih && !x.felder.length && !x.notiz) x.schon = true;   // (SharePlan setzt erkennen() danach wieder zurück)
     } else if (x.termin || (z.ih && !z.name) || kand.length > 1) x.offen = true;
-    else if (z.name && z.strecke && z.km != null) { x.neu = true; x.ih = !!z.ih; }
+    else if (z.name && z.strecke && z.km != null) {
+      x.neu = true; x.ih = !!z.ih;
+      if (!x.termin) { const n = notizAus(e.text, z, null); if (n) x.notiz = n; }   // Notiz auch beim Neuanlegen (04.12.2026)
+      const li = PA.ausListe ? PA.ausListe(z.tp, z.strecke, z.km) : null; if (li && li.name) z.name = li.name;   // Name wie in SAP (Brückenliste), nicht wie in der Mail
+    }
     else continue;   // nichts Brauchbares
     aus.push(x);
   }
@@ -3237,6 +3255,8 @@ function anwenden(eintraege){
       const f = {}; for (const k of ['name', 'strecke', 'km', 'tp', 'ih', 'std', 'art', 'netz', 'netzBz']) if (!leer(x.z[k])) f[k] = x.z[k];
       b = PA.neuesBw(f, jahr); lageSetzen(b); neu.push(b); x.b = b; n++;
       if (x.termin) { const m = bemNeu(b, x); PA.setze(b, 'bemT', m.bemT, false); PA.setze(b, 'bemL', m.bemL, false); }
+      if (x.notiz && !notizSchonDa(b, x.notiz)) { const l = String(b.bemL || '').replace(/\s+$/, ''); PA.setze(b, 'bemL', (l ? l + '\n' : '') + x.notiz, false); }
+      if (x.shareplan && !sharePlanDa(b)) PA.setze(b, 'sipla', Object.assign({}, b.sipla || {}, {shareplan: x.shareplan}), false);
       continue;
     }
     if (!b) continue;
@@ -3245,6 +3265,7 @@ function anwenden(eintraege){
     for (const f of (x.felder || [])) if (leerIm(b, f) && !leer(x.z[f])) PA.setze(b, f, x.z[f], false);
     // Notiz: nur anhängen, nichts ändern
     if (x.notiz && !notizSchonDa(b, x.notiz)) { const l = String(b.bemL || '').replace(/\s+$/, ''); PA.setze(b, 'bemL', (l ? l + '\n' : '') + x.notiz, false); }
+    if (x.shareplan && !sharePlanDa(b)) PA.setze(b, 'sipla', Object.assign({}, b.sipla || {}, {shareplan: x.shareplan}), false);
     lageSetzen(b);
     n++;
   }
@@ -3290,6 +3311,7 @@ function einfuegenVorschau(text){
     if (x.z.ih && (x.ih || x.neu)) was.push('IH <b>' + E(x.z.ih) + '</b>' + (x.b && x.b.ih && txt(x.b.ih) !== txt(x.z.ih) ? ' (statt ' + E(x.b.ih) + ')' : ''));
     if (x.felder && x.felder.length) was.push('ergänzt: ' + x.felder.map(k => E(FELD_NAME[k])).join(', '));
     if (x.notiz) was.push('Notiz in die Bemerkung: <b>' + E(x.notiz) + '</b>');
+    if (x.shareplan) was.push('SharePlan <b>' + E(x.shareplan) + '</b> in den Sipla');
     if (x.schon) was.push('schon da, nichts zu tun');
     h += '<div>' + (was.join(' · ') || 'Termin') + '</div>';
     if (x.b) h += '<div class="pa-el-bw">→ ' + E(bwZeile(x.b)) + '</div>';
@@ -3337,6 +3359,7 @@ function einfuegenVorschau(text){
       if (b && b.liste) {   // aus der Bauwerksliste: neu anlegen
         for (const fd of ['tp', 'name', 'strecke', 'km', 'netz', 'netzBz']) if (!leer(b[fd])) x.z[fd] = b[fd];
         x.b = null; x.weg = false; x.kand = []; x.offen = false; x.neu = true; x.ih = !!x.z.ih; x.felder = [];
+        if (!x.termin) x.notiz = notizAus(x.text, x.z, null) || '';
         if (!erledigt) zeichne();
       } else if (b) {
         x.b = b; x.weg = false; x.kand = [];
@@ -3358,7 +3381,7 @@ PA.einfuegenZeichnen = slot => {
   let ta = slot.querySelector('.pa-einf-text');
   if (!ta) {
     slot.innerHTML = '<div class="pa-einf"><textarea class="pa-einf-text" rows="2" placeholder="Mail oder Liste hier einfügen" aria-label="Mail oder Liste hier einfügen"></textarea>'
-      + '<button type="button" class="gross pa-einf-pruefen">Prüfen</button></div>';
+      + '<button type="button" class="gross pa-einf-pruefen">Prüfen</button><button type="button" class="zweit pa-einf-leeren">Feld leeren</button></div>';
     ta = slot.querySelector('.pa-einf-text');
     ta.addEventListener('input', () => { entwurf = ta.value; });
     slot.querySelector('.pa-einf-pruefen').onclick = () => {
@@ -3366,6 +3389,8 @@ PA.einfuegenZeichnen = slot => {
       if (!t.trim()) { PA.toast('Erst eine Mail oder Liste einfügen'); ta.focus(); return; }
       einfuegenVorschau(t);
     };
+    // Feld leeren (04.12.2026): eingefügten Text mit einem Klick wieder weg, ohne dass etwas übernommen wird
+    slot.querySelector('.pa-einf-leeren').onclick = () => { ta.value = ''; entwurf = ''; PA.toast('Feld geleert'); };
   }
   if (ta.value !== entwurf && document.activeElement !== ta) ta.value = entwurf;
 };
@@ -5304,7 +5329,7 @@ PA.teilen = b => {
 const STICH = [
   [/stra(ß|ss)ensperrung/gi, 'Straßensperrung'], [/vollsperrung/gi, 'Vollsperrung'], [/sperrpause/gi, 'Sperrpause'], [/sperrung/gi, 'Sperrung'],
   [/bootseinsatz/gi, 'Bootseinsatz'], [/boot/gi, 'Boot'], [/hubsteiger/gi, 'Steiger'], [/steiger/gi, 'Steiger'], [/betra/gi, 'Betra'],
-  [/hebeb(ü|ue)hne/gi, 'Hebebühne'], [/wemo-?tec/gi, 'Wemotec'], [/zweiwege/gi, 'Zweiwege'],
+  [/hebeb(ü|ue)hne/gi, 'Hebebühne'], [/wemo-?tec/gi, 'Wemotec'], [/zweiwege/gi, 'Zweiwege'], [/baubeginn/gi, 'Baubeginn'],
   [/nachtschicht/gi, 'Nachtschicht', true], [/nacht/gi, 'Nachtschicht', true]
 ];
 // Stichworte im Text in der Reihenfolge im Text, ohne Nacht (für die Einladung, einladung.js)
