@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "art": "PRÜFPLAN AKTIV Schlüssel",
+  "hinweis": "Öffentlicher Schlüssel zum Verschlüsseln der App. Der private Teil ist mit dem Passwort verschlossen. Darf öffentlich liegen.",
+  "angelegt": "2026-12-06",
+  "verfahren": "ECDH P-256 + HKDF-SHA256 + AES-256-GCM; privat: AES-256-GCM aus PBKDF2-SHA256",
+  "salz": "5Vc4H8+nvF+oaMtvR2aXYg==",
+  "runden": 600000,
+  "oeffentlich": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETMrf6ZGT9eIiVJkmn0ZS9bgi9xqGmQ5LuOmRU9EhJGh4Uv7yYW6+Z7WZys/o5rlIyXiYj8+bEaj8FaEfvktzVw==",
+  "privat": {
+    "iv": "kX8fH09FSlTA1cVM",
+    "daten": "XgRlfkicDjYbvE//gXA7rvKhDusnowShHkPHyYiHm2u3ej+V9ivmRYN09gQ4vDo05NwAR9DDj0xlbUggQ6E2FAVWmSkGAEgjrFBdIa7wRfs+iOUwnQ9f8YPIw1YwZU7SYA2mjKEj2QqB9/ccJXAdrbwQh9cbe+HuRFbJ8LU1hgLrGEjiiviP7/0V2n14i71jxNmiG3x/BCksJQ=="
+  }
+}
