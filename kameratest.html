@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kameratest V1</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; font-size: 18px; }
+  h1 { font-size: 22px; margin: 0 0 12px; }
+  label { display: block; margin: 8px 0 4px; }
+  input { font-size: 18px; width: 100%; max-width: 420px; padding: 6px; box-sizing: border-box; }
+  button { font-size: 22px; padding: 14px 24px; margin: 14px 0; }
+  #ergebnis { font-size: 24px; font-weight: bold; margin: 10px 0; }
+  .gut { color: #1e7d32; }
+  .schlecht { color: #c0392b; }
+  .mittel { color: #b9770e; }
+  #bild { max-width: 100%; display: none; margin: 10px 0; border: 1px solid #999; }
+  #log { font-family: monospace; font-size: 13px; white-space: pre-wrap; background: #f3f3f3; padding: 8px; }
+</style>
+</head>
+<body>
+<h1>Kameratest V1 – Fotos aus der App USB Camera holen</h1>
+<p>Die App USB Camera muss laufen, und der <b>IP Camera Server</b> muss eingeschaltet sein (ohne Passwort).</p>
+
+<label for="adresse">Adresse der App:</label>
+<input id="adresse" value="http://127.0.0.1:8081">
+
+<div><button id="los">Foto holen</button></div>
+
+<div id="ergebnis"></div>
+<img id="bild" alt="Foto aus der App">
+<div id="log"></div>
+
+<script>
+'use strict';
+const logEl = document.getElementById('log');
+const ergebnisEl = document.getElementById('ergebnis');
+const bildEl = document.getElementById('bild');
+
+function log(t) { logEl.textContent += t + '\n'; }
+function ergebnis(text, art) { ergebnisEl.textContent = text; ergebnisEl.className = art; }
+function warte(ms) { return new Promise(r => setTimeout(r, ms)); }
+
+// Bildadressen aus der Archivliste der App herauslesen
+function bildAdressen(html, basis) {
+  const treffer = new Set();
+  const re = /(?:href|src)\s*=\s*["']([^"']+)["']|['"]([^'"\s<>]+\.(?:jpe?g|png))['"]/gi;
+  let m;
+  while ((m = re.exec(html))) {
+    const roh = m[1] || m[2];
+    if (!/\.(jpe?g|png)(\?|$)/i.test(roh) && !/snap|photo|pic|image|archiv/i.test(roh)) continue;
+    try { treffer.add(new URL(roh, basis + '/').href); } catch (e) {}
+  }
+  return [...treffer];
+}
+
+async function holeText(url) {
+  const a = await fetch(url, { cache: 'no-store' });
+  return { status: a.status, text: await a.text() };
+}
+
+// Prüft, ob der Livestrom gelesen werden darf (nur die ersten Daten, dann Abbruch)
+async function pruefeLivebild(basis) {
+  const ab = new AbortController();
+  const zeit = setTimeout(() => ab.abort(), 4000);
+  try {
+    const a = await fetch(basis + '/live.flv', { signal: ab.signal, cache: 'no-store' });
+    const leser = a.body.getReader();
+    const teil = await leser.read();
+    ab.abort();
+    log('Livebild: Zugriff erlaubt, ' + (teil.value ? teil.value.length : 0) + ' Bytes empfangen.');
+    return true;
+  } catch (e) {
+    log('Livebild: ' + (e.name === 'AbortError' ? 'keine Antwort in 4 s' : 'gesperrt (' + e.message + ')'));
+    return false;
+  } finally { clearTimeout(zeit); }
+}
+
+document.getElementById('los').addEventListener('click', async () => {
+  const basis = document.getElementById('adresse').value.trim().replace(/\/+$/, '');
+  logEl.textContent = '';
+  bildEl.style.display = 'none';
+  ergebnis('Läuft …', 'mittel');
+  log('Seite: ' + location.href);
+  log('Zeit: ' + new Date().toLocaleString('de-DE'));
+
+  // Schritt 1: Darf die Seite überhaupt mit der App reden?
+  let vorher;
+  try {
+    vorher = await holeText(basis + '/getarchives');
+    log('Schritt 1 – Archivliste lesen: erlaubt (Status ' + vorher.status + ').');
+  } catch (e) {
+    log('Schritt 1 – Archivliste lesen: gesperrt (' + e.message + ').');
+    // Prüfen, ob die App überhaupt erreichbar ist (Antwort ist dann nicht lesbar)
+    try {
+      await fetch(basis + '/getsnapshot', { mode: 'no-cors', cache: 'no-store' });
+      log('Die App ist erreichbar und hat ein Foto ausgelöst, gibt die Antwort aber nicht heraus.');
+      ergebnis('Gesperrt – die App gibt ihre Fotos nicht an Webseiten heraus.', 'schlecht');
+    } catch (e2) {
+      log('App nicht erreichbar (' + e2.message + ').');
+      ergebnis('Keine Verbindung zur App. Läuft der IP Camera Server? Wurde eine Rückfrage von Chrome abgelehnt?', 'schlecht');
+    }
+    return;
+  }
+  const alteBilder = bildAdressen(vorher.text, basis);
+  log('Fotos in der Liste vorher: ' + alteBilder.length);
+
+  // Schritt 2: Foto auslösen
+  try {
+    const s = await holeText(basis + '/getsnapshot');
+    log('Schritt 2 – Foto auslösen: Status ' + s.status + ', Antwort: ' + s.text.slice(0, 200));
+  } catch (e) {
+    log('Schritt 2 – Foto auslösen: Fehler (' + e.message + ').');
+  }
+
+  // Schritt 3: neues Foto in der Liste finden
+  let neu = null, nachher = null;
+  for (let i = 0; i < 8 && !neu; i++) {
+    await warte(800);
+    try {
+      nachher = await holeText(basis + '/getarchives');
+      const liste = bildAdressen(nachher.text, basis);
+      neu = liste.find(u => !alteBilder.includes(u)) || null;
+    } catch (e) { log('Archivliste erneut: Fehler (' + e.message + ').'); }
+  }
+  if (!neu) {
+    log('Schritt 3 – Kein neues Foto in der Liste gefunden.');
+    log('Anfang der Archivliste (für Claude):');
+    log((nachher ? nachher.text : vorher.text).slice(0, 1500));
+    const liste = bildAdressen((nachher || vorher).text, basis);
+    if (liste.length) { neu = liste[liste.length - 1]; log('Nehme stattdessen das letzte Foto der Liste.'); }
+  }
+  if (!neu) {
+    ergebnis('Unklar – Verbindung geht, aber kein Foto gefunden. Bitte Screenshot an Claude.', 'mittel');
+    await pruefeLivebild(basis);
+    return;
+  }
+  log('Schritt 3 – Foto gefunden: ' + neu);
+
+  // Schritt 4: Foto als Datei abholen (das braucht Delta zum Speichern)
+  try {
+    const a = await fetch(neu, { cache: 'no-store' });
+    const blob = await a.blob();
+    log('Schritt 4 – Foto abholen: Status ' + a.status + ', ' + Math.round(blob.size / 1024) + ' KB, Typ ' + blob.type);
+    if (!a.ok || blob.size < 1000) throw new Error('Antwort ist kein Foto');
+    const url = URL.createObjectURL(blob);
+    bildEl.onload = () => log('Bildgröße: ' + bildEl.naturalWidth + ' × ' + bildEl.naturalHeight + ' Pixel');
+    bildEl.src = url;
+    bildEl.style.display = 'block';
+    ergebnis('Speichern möglich – Delta kann die Fotos der Kopfkamera holen.', 'gut');
+  } catch (e) {
+    log('Schritt 4 – Foto abholen: gesperrt (' + e.message + ').');
+    // Anzeigen geht vielleicht trotzdem, Speichern dann aber nicht
+    bildEl.onload = () => {
+      bildEl.style.display = 'block';
+      log('Anzeigen geht, Speichern nicht.');
+    };
+    bildEl.src = neu;
+    ergebnis('Gesperrt – das Foto lässt sich höchstens anzeigen, aber nicht speichern.', 'schlecht');
+  }
+
+  await pruefeLivebild(basis);
+});
+</script>
+</body>
+</html>
