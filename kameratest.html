@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kameratest V1</title>
+<title>Kameratest V2</title>
 <style>
   body { font-family: sans-serif; margin: 16px; font-size: 18px; }
   h1 { font-size: 22px; margin: 0 0 12px; }
@@ -19,11 +19,18 @@
 </style>
 </head>
 <body>
-<h1>Kameratest V1 – Fotos aus der App USB Camera holen</h1>
-<p>Die App USB Camera muss laufen, und der <b>IP Camera Server</b> muss eingeschaltet sein (ohne Passwort).</p>
+<h1>Kameratest V2 – Fotos aus der App USB Camera holen, mit Passwort</h1>
+<p>Die App USB Camera muss laufen, und der <b>IP Camera Server</b> muss eingeschaltet sein.</p>
+<p>Benutzername und Passwort genau so eintragen, wie sie in der App eingestellt sind. Ist in der App kein Passwort an, beide Felder leer lassen.</p>
 
 <label for="adresse">Adresse der App:</label>
 <input id="adresse" value="http://127.0.0.1:8081">
+
+<label for="benutzer">Benutzername:</label>
+<input id="benutzer" autocomplete="off" autocapitalize="off" spellcheck="false">
+
+<label for="passwort">Passwort:</label>
+<input id="passwort" type="password" autocomplete="off">
 
 <div><button id="los">Foto holen</button></div>
 
@@ -41,7 +48,7 @@ function log(t) { logEl.textContent += t + '\n'; }
 function ergebnis(text, art) { ergebnisEl.textContent = text; ergebnisEl.className = art; }
 function warte(ms) { return new Promise(r => setTimeout(r, ms)); }
 
-// Bildadressen aus der Archivliste der App herauslesen
+// Bildadressen aus der Archivliste der App herauslesen (Reserve, falls die App beim Auslösen keinen Namen nennt)
 function bildAdressen(html, basis) {
   const treffer = new Set();
   const re = /(?:href|src)\s*=\s*["']([^"']+)["']|['"]([^'"\s<>]+\.(?:jpe?g|png))['"]/gi;
@@ -54,17 +61,33 @@ function bildAdressen(html, basis) {
   return [...treffer];
 }
 
-async function holeText(url) {
-  const a = await fetch(url, { cache: 'no-store' });
+// Die Wege, das Passwort mitzugeben. Der erste, der klappt, wird für den Rest genommen.
+const WEGE = {
+  ohne:    { name: 'ohne Passwort' },
+  kopf:    { name: 'Weg 1, Passwort mitgeschickt' },
+  gemerkt: { name: 'Weg 2, Anmeldung von Firefox gemerkt' }
+};
+let anmeldung = '';   // "Basic ..." oder leer
+
+function optionen(weg, extra) {
+  const o = Object.assign({ cache: 'no-store' }, extra || {});
+  if (weg === 'kopf') o.headers = { Authorization: anmeldung };
+  if (weg === 'gemerkt') o.credentials = 'include';
+  return o;
+}
+async function hole(url, weg, extra) { return fetch(url, optionen(weg, extra)); }
+async function holeText(url, weg) {
+  const a = await hole(url, weg);
   return { status: a.status, text: await a.text() };
 }
 
 // Prüft, ob der Livestrom gelesen werden darf (nur die ersten Daten, dann Abbruch)
-async function pruefeLivebild(basis) {
+async function pruefeLivebild(basis, weg) {
   const ab = new AbortController();
   const zeit = setTimeout(() => ab.abort(), 4000);
   try {
-    const a = await fetch(basis + '/live.flv', { signal: ab.signal, cache: 'no-store' });
+    const a = await hole(basis + '/live.flv', weg, { signal: ab.signal });
+    if (a.status === 401) { log('Livebild: Passwort abgelehnt (Status 401).'); return false; }
     const leser = a.body.getReader();
     const teil = await leser.read();
     ab.abort();
@@ -76,90 +99,136 @@ async function pruefeLivebild(basis) {
   } finally { clearTimeout(zeit); }
 }
 
+// Schritt 1 und 2: Darf die Seite mit der App reden, und mit welchem Weg?
+async function findeWeg(basis, mitPasswort) {
+  let ohne;
+  try {
+    ohne = await holeText(basis + '/getarchives', 'ohne');
+    log('Schritt 1 – Archivliste ohne Passwort: Status ' + ohne.status + '.');
+  } catch (e) {
+    log('Schritt 1 – Archivliste ohne Passwort: gesperrt (' + e.message + ').');
+    try {
+      await fetch(basis + '/getsnapshot', { mode: 'no-cors', cache: 'no-store' });
+      log('Die App ist erreichbar, gibt die Antwort aber nicht heraus. Ist die Erweiterung in Firefox eingeschaltet?');
+      ergebnis('Gesperrt – der Browser lässt die Seite die Antwort der App nicht lesen. Erweiterung eingeschaltet?', 'schlecht');
+    } catch (e2) {
+      log('App nicht erreichbar (' + e2.message + ').');
+      ergebnis('Keine Verbindung zur App. Läuft der IP Camera Server?', 'schlecht');
+    }
+    return null;
+  }
+
+  if (ohne.status !== 401) {
+    log('In der App ist kein Passwort an.');
+    if (mitPasswort) log('Das eingetragene Passwort wird nicht gebraucht.');
+    return { weg: 'ohne', liste: ohne.text };
+  }
+
+  log('In der App ist ein Passwort an.');
+  if (!mitPasswort) {
+    ergebnis('In der App ist ein Passwort an. Bitte Benutzername und Passwort eintragen und nochmal tippen.', 'mittel');
+    return null;
+  }
+
+  let falsch = false;
+  for (const weg of ['kopf', 'gemerkt']) {
+    try {
+      const a = await holeText(basis + '/getarchives', weg);
+      log('Schritt 2 – ' + WEGE[weg].name + ': Status ' + a.status + '.');
+      if (a.status === 401) { if (weg === 'kopf') falsch = true; continue; }
+      if (a.status >= 200 && a.status < 300) return { weg, liste: a.text };
+    } catch (e) {
+      log('Schritt 2 – ' + WEGE[weg].name + ': gesperrt (' + e.message + ').');
+    }
+  }
+
+  if (falsch) {
+    ergebnis('Die App lehnt das Passwort ab. Benutzername und Passwort genau wie in der App eintragen.', 'schlecht');
+  } else {
+    ergebnis('Mit Passwort gesperrt – der Browser lässt das Passwort nicht mit. Bitte Screenshot an Claude.', 'schlecht');
+  }
+  return null;
+}
+
 document.getElementById('los').addEventListener('click', async () => {
   const basis = document.getElementById('adresse').value.trim().replace(/\/+$/, '');
+  const benutzer = document.getElementById('benutzer').value;
+  const passwort = document.getElementById('passwort').value;
+  const mitPasswort = benutzer !== '' || passwort !== '';
+  anmeldung = mitPasswort ? 'Basic ' + btoa(unescape(encodeURIComponent(benutzer + ':' + passwort))) : '';
+
   logEl.textContent = '';
   bildEl.style.display = 'none';
   ergebnis('Läuft …', 'mittel');
   log('Seite: ' + location.href);
   log('Zeit: ' + new Date().toLocaleString('de-DE'));
+  log('Browser: ' + navigator.userAgent);
+  log('Passwort eingetragen: ' + (mitPasswort ? 'ja' : 'nein'));
 
-  // Schritt 1: Darf die Seite überhaupt mit der App reden?
-  let vorher;
+  const gefunden = await findeWeg(basis, mitPasswort);
+  if (!gefunden) { return; }
+  const weg = gefunden.weg;
+  log('Genommen: ' + WEGE[weg].name + '.');
+  const alteBilder = bildAdressen(gefunden.liste, basis);
+
+  // Schritt 3: Foto auslösen. Die App nennt dabei den Namen des neuen Fotos.
+  const start = performance.now();
+  let neu = null;
   try {
-    vorher = await holeText(basis + '/getarchives');
-    log('Schritt 1 – Archivliste lesen: erlaubt (Status ' + vorher.status + ').');
+    const s = await holeText(basis + '/getsnapshot', weg);
+    log('Schritt 3 – Foto auslösen: Status ' + s.status + ', Antwort: ' + s.text.slice(0, 200));
+    const name = s.text.match(/IPC_[0-9.\-]+\.jpe?g/i);
+    if (name) neu = basis + '/get/' + name[0];
   } catch (e) {
-    log('Schritt 1 – Archivliste lesen: gesperrt (' + e.message + ').');
-    // Prüfen, ob die App überhaupt erreichbar ist (Antwort ist dann nicht lesbar)
-    try {
-      await fetch(basis + '/getsnapshot', { mode: 'no-cors', cache: 'no-store' });
-      log('Die App ist erreichbar und hat ein Foto ausgelöst, gibt die Antwort aber nicht heraus.');
-      ergebnis('Gesperrt – die App gibt ihre Fotos nicht an Webseiten heraus.', 'schlecht');
-    } catch (e2) {
-      log('App nicht erreichbar (' + e2.message + ').');
-      ergebnis('Keine Verbindung zur App. Läuft der IP Camera Server? Wurde eine Rückfrage von Chrome abgelehnt?', 'schlecht');
-    }
-    return;
-  }
-  const alteBilder = bildAdressen(vorher.text, basis);
-  log('Fotos in der Liste vorher: ' + alteBilder.length);
-
-  // Schritt 2: Foto auslösen
-  try {
-    const s = await holeText(basis + '/getsnapshot');
-    log('Schritt 2 – Foto auslösen: Status ' + s.status + ', Antwort: ' + s.text.slice(0, 200));
-  } catch (e) {
-    log('Schritt 2 – Foto auslösen: Fehler (' + e.message + ').');
+    log('Schritt 3 – Foto auslösen: Fehler (' + e.message + ').');
   }
 
-  // Schritt 3: neues Foto in der Liste finden
-  let neu = null, nachher = null;
-  for (let i = 0; i < 8 && !neu; i++) {
-    await warte(800);
-    try {
-      nachher = await holeText(basis + '/getarchives');
-      const liste = bildAdressen(nachher.text, basis);
-      neu = liste.find(u => !alteBilder.includes(u)) || null;
-    } catch (e) { log('Archivliste erneut: Fehler (' + e.message + ').'); }
-  }
+  // Reserve: neues Foto in der Liste suchen
   if (!neu) {
-    log('Schritt 3 – Kein neues Foto in der Liste gefunden.');
-    log('Anfang der Archivliste (für Claude):');
-    log((nachher ? nachher.text : vorher.text).slice(0, 1500));
-    const liste = bildAdressen((nachher || vorher).text, basis);
-    if (liste.length) { neu = liste[liste.length - 1]; log('Nehme stattdessen das letzte Foto der Liste.'); }
+    log('Kein Name in der Antwort. Suche das neue Foto in der Liste.');
+    for (let i = 0; i < 8 && !neu; i++) {
+      await warte(800);
+      try {
+        const nachher = await holeText(basis + '/getarchives', weg);
+        neu = bildAdressen(nachher.text, basis).find(u => !alteBilder.includes(u)) || null;
+      } catch (e) { log('Archivliste erneut: Fehler (' + e.message + ').'); }
+    }
   }
   if (!neu) {
     ergebnis('Unklar – Verbindung geht, aber kein Foto gefunden. Bitte Screenshot an Claude.', 'mittel');
-    await pruefeLivebild(basis);
+    await pruefeLivebild(basis, weg);
     return;
   }
-  log('Schritt 3 – Foto gefunden: ' + neu);
+  log('Foto: ' + neu);
 
   // Schritt 4: Foto als Datei abholen (das braucht Delta zum Speichern)
-  try {
-    const a = await fetch(neu, { cache: 'no-store' });
-    const blob = await a.blob();
-    log('Schritt 4 – Foto abholen: Status ' + a.status + ', ' + Math.round(blob.size / 1024) + ' KB, Typ ' + blob.type);
-    if (!a.ok || blob.size < 1000) throw new Error('Antwort ist kein Foto');
-    const url = URL.createObjectURL(blob);
-    bildEl.onload = () => log('Bildgröße: ' + bildEl.naturalWidth + ' × ' + bildEl.naturalHeight + ' Pixel');
-    bildEl.src = url;
-    bildEl.style.display = 'block';
-    ergebnis('Speichern möglich – Delta kann die Fotos der Kopfkamera holen.', 'gut');
-  } catch (e) {
-    log('Schritt 4 – Foto abholen: gesperrt (' + e.message + ').');
-    // Anzeigen geht vielleicht trotzdem, Speichern dann aber nicht
-    bildEl.onload = () => {
-      bildEl.style.display = 'block';
-      log('Anzeigen geht, Speichern nicht.');
-    };
-    bildEl.src = neu;
-    ergebnis('Gesperrt – das Foto lässt sich höchstens anzeigen, aber nicht speichern.', 'schlecht');
+  let blob = null;
+  for (let i = 0; i < 5 && !blob; i++) {
+    try {
+      const a = await hole(neu, weg);
+      const b = await a.blob();
+      log('Schritt 4 – Foto abholen: Status ' + a.status + ', ' + Math.round(b.size / 1024) + ' KB, Typ ' + b.type);
+      if (a.ok && b.size >= 1000) blob = b; else await warte(300);
+    } catch (e) {
+      log('Schritt 4 – Foto abholen: gesperrt (' + e.message + ').');
+      break;
+    }
+  }
+  if (!blob) {
+    ergebnis('Gesperrt – das Foto ließ sich nicht abholen. Bitte Screenshot an Claude.', 'schlecht');
+    return;
+  }
+  log('Zeit vom Auslösen bis zum Foto: ' + Math.round(performance.now() - start) + ' ms');
+  bildEl.onload = () => log('Bildgröße: ' + bildEl.naturalWidth + ' × ' + bildEl.naturalHeight + ' Pixel');
+  bildEl.src = URL.createObjectURL(blob);
+  bildEl.style.display = 'block';
+  if (weg === 'ohne') {
+    ergebnis('Speichern möglich, aber ohne Passwort. In der App ist kein Passwort an.', 'mittel');
+  } else {
+    ergebnis('Speichern mit Passwort möglich – Delta kann die Fotos holen, und Fremde sehen das Bild nicht.', 'gut');
   }
 
-  await pruefeLivebild(basis);
+  await pruefeLivebild(basis, weg);
 });
 </script>
 </body>
