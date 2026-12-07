@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kameratest V2</title>
+<title>Kameratest V3</title>
 <style>
   body { font-family: sans-serif; margin: 16px; font-size: 18px; }
   h1 { font-size: 22px; margin: 0 0 12px; }
@@ -19,9 +19,10 @@
 </style>
 </head>
 <body>
-<h1>Kameratest V2 – Fotos aus der App USB Camera holen, mit Passwort</h1>
+<h1>Kameratest V3 – Fotos aus der App USB Camera holen, mit Passwort</h1>
 <p>Die App USB Camera muss laufen, und der <b>IP Camera Server</b> muss eingeschaltet sein.</p>
 <p>Benutzername und Passwort genau so eintragen, wie sie in der App eingestellt sind. Ist in der App kein Passwort an, beide Felder leer lassen.</p>
+<p>Fragt Firefox selbst nach Benutzername und Passwort, dort dasselbe eintragen.</p>
 
 <label for="adresse">Adresse der App:</label>
 <input id="adresse" value="http://127.0.0.1:8081">
@@ -64,18 +65,54 @@ function bildAdressen(html, basis) {
 // Die Wege, das Passwort mitzugeben. Der erste, der klappt, wird für den Rest genommen.
 const WEGE = {
   ohne:    { name: 'ohne Passwort' },
-  kopf:    { name: 'Weg 1, Passwort mitgeschickt' },
-  gemerkt: { name: 'Weg 2, Anmeldung von Firefox gemerkt' }
+  xhr:     { name: 'Weg 1, Anmeldung direkt an die App' },
+  kopf:    { name: 'Weg 2, Passwort im Kopf der Anfrage' },
+  gemerkt: { name: 'Weg 3, Anmeldung von Firefox gemerkt' }
 };
-let anmeldung = '';   // "Basic ..." oder leer
+const WARTEZEIT = 8000;   // länger wartet die Seite nicht auf eine Antwort
+const WARTEZEIT_ANMELDEN = 60000;   // Weg 3: Zeit, um die Frage von Firefox auszufüllen
+let anmeldung = '', benutzerName = '', passwortText = '';
 
-function optionen(weg, extra) {
-  const o = Object.assign({ cache: 'no-store' }, extra || {});
+// Antwort so, wie die Seite sie braucht: Status, Text oder Bild
+function antwort(status, typ, inhalt) {
+  return {
+    status, ok: status >= 200 && status < 300,
+    text: async () => typeof inhalt === 'string' ? inhalt : await inhalt.text(),
+    blob: async () => inhalt instanceof Blob ? inhalt : new Blob([inhalt], { type: typ }),
+    body: null
+  };
+}
+
+// Weg 1: alte Art der Anfrage. Sie gibt Name und Passwort direkt an die App, ohne Vorabfrage.
+function holeXhr(url, alsBild) {
+  return new Promise((ok, fehler) => {
+    const x = new XMLHttpRequest();
+    x.open('GET', url, true, benutzerName, passwortText);
+    x.withCredentials = true;
+    x.responseType = alsBild ? 'blob' : 'text';
+    x.timeout = WARTEZEIT;
+    x.onload = () => ok(antwort(x.status, x.getResponseHeader('Content-Type') || '', alsBild ? x.response : x.responseText));
+    x.onerror = () => fehler(new Error('Anfrage gesperrt'));
+    x.ontimeout = () => fehler(new Error('keine Antwort in ' + WARTEZEIT / 1000 + ' s'));
+    x.send();
+  });
+}
+
+async function hole(url, weg, extra) {
+  if (weg === 'xhr') return holeXhr(url, !!(extra && extra.alsBild));
+  const o = { cache: 'no-store' };
+  if (weg === 'ohne') o.credentials = 'omit';
   if (weg === 'kopf') o.headers = { Authorization: anmeldung };
   if (weg === 'gemerkt') o.credentials = 'include';
-  return o;
+  const ab = new AbortController();
+  if (extra && extra.signal) extra.signal.addEventListener('abort', () => ab.abort());
+  o.signal = ab.signal;
+  const grenze = weg === 'gemerkt' ? WARTEZEIT_ANMELDEN : WARTEZEIT;
+  const uhr = setTimeout(() => ab.abort(), grenze);
+  try { return await fetch(url, o); }
+  catch (e) { throw e.name === 'AbortError' ? new Error('keine Antwort in ' + grenze / 1000 + ' s') : e; }
+  finally { clearTimeout(uhr); }
 }
-async function hole(url, weg, extra) { return fetch(url, optionen(weg, extra)); }
 async function holeText(url, weg) {
   const a = await hole(url, weg);
   return { status: a.status, text: await a.text() };
@@ -83,6 +120,7 @@ async function holeText(url, weg) {
 
 // Prüft, ob der Livestrom gelesen werden darf (nur die ersten Daten, dann Abbruch)
 async function pruefeLivebild(basis, weg) {
+  if (weg === 'xhr') { log('Livebild: mit Weg 1 nicht geprüft.'); return false; }
   const ab = new AbortController();
   const zeit = setTimeout(() => ab.abort(), 4000);
   try {
@@ -130,12 +168,13 @@ async function findeWeg(basis, mitPasswort) {
     return null;
   }
 
+  log('Fragt Firefox jetzt nach Benutzername und Passwort, bitte dort eintragen.');
   let falsch = false;
-  for (const weg of ['kopf', 'gemerkt']) {
+  for (const weg of ['xhr', 'kopf', 'gemerkt']) {
     try {
       const a = await holeText(basis + '/getarchives', weg);
       log('Schritt 2 – ' + WEGE[weg].name + ': Status ' + a.status + '.');
-      if (a.status === 401) { if (weg === 'kopf') falsch = true; continue; }
+      if (a.status === 401) { falsch = true; continue; }
       if (a.status >= 200 && a.status < 300) return { weg, liste: a.text };
     } catch (e) {
       log('Schritt 2 – ' + WEGE[weg].name + ': gesperrt (' + e.message + ').');
@@ -143,19 +182,26 @@ async function findeWeg(basis, mitPasswort) {
   }
 
   if (falsch) {
-    ergebnis('Die App lehnt das Passwort ab. Benutzername und Passwort genau wie in der App eintragen.', 'schlecht');
+    ergebnis('Die App sagt: Passwort fehlt oder falsch. Bitte Passwort prüfen. Stimmt es, gibt Firefox es nicht weiter. Dann Screenshot an Claude.', 'schlecht');
   } else {
     ergebnis('Mit Passwort gesperrt – der Browser lässt das Passwort nicht mit. Bitte Screenshot an Claude.', 'schlecht');
   }
   return null;
 }
 
-document.getElementById('los').addEventListener('click', async () => {
+const knopf = document.getElementById('los');
+knopf.addEventListener('click', async () => {
+  knopf.disabled = true;
+  try { await testLauf(); } finally { knopf.disabled = false; }
+});
+
+async function testLauf() {
   const basis = document.getElementById('adresse').value.trim().replace(/\/+$/, '');
   const benutzer = document.getElementById('benutzer').value;
   const passwort = document.getElementById('passwort').value;
   const mitPasswort = benutzer !== '' || passwort !== '';
   anmeldung = mitPasswort ? 'Basic ' + btoa(unescape(encodeURIComponent(benutzer + ':' + passwort))) : '';
+  benutzerName = benutzer; passwortText = passwort;
 
   logEl.textContent = '';
   bildEl.style.display = 'none';
@@ -205,7 +251,7 @@ document.getElementById('los').addEventListener('click', async () => {
   let blob = null;
   for (let i = 0; i < 5 && !blob; i++) {
     try {
-      const a = await hole(neu, weg);
+      const a = await hole(neu, weg, { alsBild: true });
       const b = await a.blob();
       log('Schritt 4 – Foto abholen: Status ' + a.status + ', ' + Math.round(b.size / 1024) + ' KB, Typ ' + b.type);
       if (a.ok && b.size >= 1000) blob = b; else await warte(300);
@@ -229,7 +275,7 @@ document.getElementById('los').addEventListener('click', async () => {
   }
 
   await pruefeLivebild(basis, weg);
-});
+}
 </script>
 </body>
 </html>
