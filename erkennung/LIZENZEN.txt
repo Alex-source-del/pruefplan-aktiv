@@ -1,0 +1,3 @@
+Spracherkennung: sherpa-onnx (k2-fsa), Apache-Lizenz 2.0, https://github.com/k2-fsa/sherpa-onnx
+Sprachmodell (fc.teil1-3, tokens.txt): NVIDIA NeMo stt_de_fastconformer_hybrid_large_pc, CC BY 4.0
+Sprach-Erkennung (silero_vad.onnx): Silero VAD, MIT-Lizenz
