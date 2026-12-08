@@ -16,7 +16,7 @@ function start() {
     auftrag.dateien = null;
     var p = auftrag.pause || 0.9;
     vad = createVad(Module, {
-      sileroVad: { model: './silero_vad.onnx', threshold: 0.5, minSilenceDuration: p, minSpeechDuration: 0.25, maxSpeechDuration: 25, windowSize: 512 },
+      sileroVad: { model: './silero_vad.onnx', threshold: 0.5, minSilenceDuration: p, minSpeechDuration: 0.25, maxSpeechDuration: 10, windowSize: 512 },
       tenVad: { model: '', threshold: 0.5, minSilenceDuration: 0.5, minSpeechDuration: 0.25, maxSpeechDuration: 20, windowSize: 256 },
       sampleRate: 16000, numThreads: 1, provider: 'cpu', debug: 0, bufferSizeInSeconds: 40
     });
