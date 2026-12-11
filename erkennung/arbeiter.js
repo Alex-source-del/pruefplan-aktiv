@@ -70,10 +70,13 @@ function erkenne(samples) {
       finally { if (s) try { s.free(); } catch (e) {} }
     }
   }
-  var text = '';
-  if (mats.length) text = Suche.erkenne(mats, Ts, V, trie, info, SUCHE).text;
-  else text = roh;
-  return { text: text.trim(), roh: roh.trim(), modelle: mats.length, ms: Date.now() - a, sek: samples.length / 16000 };
+  var text = '', unsicher = [];
+  if (mats.length) {
+    var e = Suche.erkenne(mats, Ts, V, trie, info, SUCHE); text = e.text;
+    // Wörter, die nicht in der Wortliste stehen: markieren statt still übernehmen
+    unsicher = e.woerter.filter(function (w) { return w.charAt(0) === '~'; }).map(function (w) { return w.slice(1); });
+  } else text = roh;
+  return { text: text.trim(), roh: roh.trim(), unsicher: unsicher, modelle: mats.length, ms: Date.now() - a, sek: samples.length / 16000 };
 }
 function ausHist(von, n) {          // Stück aus den letzten 60 s holen
   var o = new Float32Array(n);
